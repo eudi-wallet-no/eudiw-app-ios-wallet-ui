@@ -21,16 +21,17 @@ This guide aims to assist developers in building the application.
 
 ### EUDI iOS Wallet reference application
 
-You need [Xcode](https://developer.apple.com/xcode/) and its command-line tools installed. Use Xcode 26.0 or
-newer, which ships the iOS 26.0 SDK and Swift 6.2: the Identity Document Provider extension targets
-iOS 26.0, and the local packages declare `swift-tools-version: 6.2`. An older Xcode will not build
-the project.
+You need [Xcode](https://developer.apple.com/xcode/) and its command-line tools installed. Use Xcode 27 or
+newer, which ships Swift 6.4: WalletKit and the ISO 18013 data transfer and security libraries declare
+`swift-tools-version: 6.4`, wallet-storage and the ISO 18013 data model declare `swift-tools-version: 6.3.3`,
+the Identity Document Provider extension targets iOS 26.0, and the local packages declare
+`swift-tools-version: 6.2`. An older Xcode will not build the project.
 
 The project builds against:
 
 | Component | Requirement |
 | --- | --- |
-| Swift toolchain | 6.2 |
+| Swift toolchain | 6.4 |
 | Swift language mode | Swift 6 for the main app and the packages; Swift 5 for the extension |
 | Main app (`EudiWallet`) deployment target | iOS 17.0 |
 | Identity Document Provider extension | iOS 26.0 |
@@ -262,11 +263,11 @@ the same list, since `readerTrustPolicy` is `.enforce`. See [General configurati
 To enable the app to interact with a locally running service, a minor code change is required.
 
 > Warning: this change turns off server certificate validation for the host it names. It applies to
-> the session that carries the app's own requests and the OpenID4VCI and OpenID4VP traffic that
-> wallet-kit sends. It does not cover wallet-kit's fetch of an SD-JWT issuer's keys when the credential
-> carries no `x5c` chain (`URLSession.shared`), the issuer's sign-in page, which wallet-kit opens in a
-> system sign-in sheet (`ASWebAuthenticationSession`), or the RQES library's calls (`URLSession.shared`);
-> for those, install and trust the local certificate on the simulator or device. Use it only for local development and never let it reach a release build; see
+> the session that carries the app's own requests, WalletKit's OpenID4VCI and OpenID4VP traffic, and
+> its fetch of SD-JWT issuer keys when the credential carries no `x5c` chain. The issuer's system
+> sign-in sheet (`ASWebAuthenticationSession`) and the RQES library's requests (`URLSession.shared`)
+> require a local certificate trusted by the simulator or device. Use this change only for local
+> development and never let it reach a release build. See
 > [Network Security](GO_LIVE.md#network-security) and
 > [Local Development With Self-Signed Certificates](GO_LIVE.md#local-development-with-self-signed-certificates)
 > in the go-live guide.

@@ -43,11 +43,11 @@ let package = Package(
     ),
     .package(
       url: "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-rqes-ui.git",
-      exact: "0.4.8"
+      exact: "1.0.0"
     ),
     .package(
       url: "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-model.git",
-      exact: "0.28.1"
+      exact: "1.0.0"
     ),
     .package(name: "logic-test", path: "./logic-test")
   ],

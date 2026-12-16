@@ -40,6 +40,7 @@ certification or a replacement for a full security assessment.
 * [Document Issuance Rules](#document-issuance-rules)
 * [Document Categories](#document-categories)
 * [Revocation And Status Checking](#revocation-and-status-checking)
+* [Deferred Issuance](#deferred-issuance)
 * [RQES Configuration](#rqes-configuration)
 * [Trust Mark Deployment](#trust-mark-deployment)
 * [ConfigLogic](#configlogic)
@@ -130,7 +131,7 @@ Use this checklist before the first production release.
 | Signing | Distribution certificates, provisioning profiles, App Groups, Keychain Sharing, and required entitlements are controlled and documented. |
 | Issuers | All OpenID4VCI issuer URLs point to production issuer services controlled or approved by the implementer. |
 | Wallet provider | `walletProviderAttestationUrl` points to the production Wallet Provider service and supports the expected attestation endpoints. |
-| Trust anchors | Demo and development certificates are replaced by production IACA, reader, verifier, or trust-framework anchors. |
+| Trust anchors | Demo and development certificates are replaced by production IACA, reader, verifier, or trust-framework anchors, and the trusted lists' signer is anchored to the production list-signing certificate or a CA that issues only list-signing certificates (`loteSignerTrustAnchors`). |
 | Registration certificates | `wrprcProviders` points at the production registration trusted list, `validateIssuerRegistrationCertificate` is enabled, every production issuer and verifier presents a registration certificate that validates against it, and every issuer's registered scope covers the documents it offers. Issuance is refused otherwise. |
 | RQES | QTSP, TSA, client ID, redirect URI, and signing policy are production values. No QTSP client secret is hardcoded in the app. |
 | Secrets | No production secret is hardcoded in Swift, plist files, xcconfig files, or build settings. |
@@ -583,6 +584,7 @@ protocol WalletKitConfig: Sendable {
   var transactionLogger: TransactionLogger { get }
   var revocationIntervalSeconds: TimeInterval { get }
   var workerStopTimeoutSeconds: TimeInterval { get }
+  var deferredIssuanceConfig: DeferredIssuanceConfig { get }
   var documentIssuanceConfig: DocumentIssuanceConfig { get }
   var trustMarkSource: TrustMarkSource { get }
 }
@@ -621,10 +623,10 @@ Production meaning:
 | `serviceName` | Keychain service name used by WalletKit storage. | Must be stable across app updates and match extension access needs. |
 | `accessGroup` | Keychain access group. | Must match signed entitlements and extension sharing requirements. |
 | `userAuthenticationRequired` | Whether WalletKit secure storage requires local user authentication. | For LoA High PID and other high-assurance EAA/QEAA credentials, set this to `true` unless an approved remote high-assurance hardware-backed key protection design replaces local key use. Test all issuance, presentation, extension, and background behavior. |
-| `trustConfig` | Trust configuration (`TrustConfiguration`) for reader / issuer validation: ETSI LoTE trust sources, verification-context mappings, static fallback anchors, and trust policies. Passed as a separate `EudiWallet` argument, not inside `EudiWalletConfiguration`. | Replace demo LoTE endpoints and fallback anchors with production trust anchors, and review `defaultPolicy` / `statusTrustPolicy` before go-live. |
+| `trustConfig` | Trust configuration (`TrustConfiguration`) for reader / issuer validation: ETSI LoTE trust sources and the anchors of their signer, verification-context mappings, static fallback anchors, and trust policies. Passed as a separate `EudiWallet` argument, not inside `EudiWalletConfiguration`. | Replace demo LoTE endpoints, the list-signer anchors and the fallback anchors with production trust anchors, and review `defaultPolicy` / `statusTrustPolicy` before go-live. |
 | `deviceAuthMethod` | Device authentication method used by WalletKit. | Current value is `.deviceSignature`; confirm with WalletKit and assurance policy. |
 | `uiCulture` | Locale passed to WalletKit. | Confirm supported locales and fallback behavior. |
-| `logFileName` | WalletKit log file name; `nil` outside debug builds (`WalletKitConfigImpl.logFileName(for:)`), so release builds write no file, delete one an earlier build left, and Settings offers no "Retrieve logs". wallet-kit logs authorization codes, access tokens and issued credentials to the file at `.info`. | Keep it off in production unless support policy requires a controlled log export, as on Android. |
+| `logFileName` | WalletKit log file name; `nil` outside debug builds (`WalletKitConfigImpl.logFileName(for:)`), so release builds write no file, delete one an earlier build left, and Settings offers no "Retrieve logs". wallet-kit logs issuance and presentation details to the file at `.info`: authorization request URLs, deferred-issuance transaction identifiers, each presentation's session transcript and nonce, and the proximity QR payload. | Keep it off in production unless support policy requires a controlled log export, as on Android. |
 
 ### User Authentication For WalletKit Storage
 
@@ -734,23 +736,26 @@ Fields:
   type-safe constant (`SecureEnclaveSecureArea.name`, `SoftwareSecureArea.name`, or
   `SecureAreaRegistry.DeviceSecureArea.secureEnclave.rawValue`) over a string literal: an unknown
   name silently falls back to the registry's default secure area instead of erroring.
-* `accessProtection` — maps to `kSecAttrAccessible*`. For production, prefer
-  `.whenUnlockedThisDeviceOnly` or `.afterFirstUnlockThisDeviceOnly` unless backup/restore of these
-  keys is explicitly required and approved.
+* `accessProtection` — maps to `kSecAttrAccessible*`, for the Secure Enclave key and for the
+  Keychain item that holds it. Left unset, both are `.whenPasscodeSetThisDeviceOnly`: a key can be
+  created only while a device passcode is set, and it is never restored from a backup. For production,
+  prefer `.whenUnlockedThisDeviceOnly` or `.afterFirstUnlockThisDeviceOnly` unless backup/restore of
+  these keys is explicitly required and approved.
 * `accessControl` — a `KeyAccessControl` enum value, not an option set. The named cases
   (`.requireUserPresence`, `.requireBiometryAny`, `.requireBiometryCurrentSet`) are mutually
   exclusive, `.empty` applies no constraint, and `.custom(_:)` passes native keychain flags through
-  verbatim, for example `.custom([.biometryCurrentSet, .or, .devicePasscode])`. Enable
-  `.requireUserPresence` to gate signing on biometry/passcode for LoA High PID and high-assurance
-  EAA/QEAA credentials.
+  verbatim, for example `.custom([.biometryCurrentSet, .or, .devicePasscode])`. Left unset (`nil`),
+  the Secure Enclave key and its Keychain item both require user presence; `.empty` removes that
+  constraint. Enable `.requireUserPresence` to gate signing on biometry/passcode for LoA High PID and
+  high-assurance EAA/QEAA credentials.
 * `keyPurposes` — defaults to all purposes (`.signing`, `.keyAgreement`). Narrow when policy
   requires.
 
 The reference value
 (`KeyOptions(curve: .P256, secureAreaName: SecureEnclaveSecureArea.name, accessControl: .empty)`) is
-suitable for the reference/demo setup. It does not enable user-presence-bound signing and does not
-set an explicit accessibility class. Review all fields against the assurance level of each
-credential class before production.
+suitable for the reference/demo setup. It turns user-presence-bound signing off (`.empty`) and
+leaves `accessProtection` unset, so its keys are `.whenPasscodeSetThisDeviceOnly`. Review all fields
+against the assurance level of each credential class before production.
 
 If per-document-type key policy is required (for example, stronger access control for PID than for
 low-assurance EAAs), follow the existing per-type pattern used by `documentIssuanceConfig` — extend
@@ -857,22 +862,25 @@ is more than one, as on Android:
 * A request whose transaction data cannot be shown in full is declined with an explanation, never shown in part
   (`PresentationInteractorImpl.canShowTransactionData`): an entry WalletKit cannot read, or an entry bound to a
   document the consent screen does not show. Each option is checked against its own transaction data; an option
-  that is not offered, because it holds a blocked document, is not checked. WalletKit binds transaction data
-  to SD-JWT and mdoc documents alike.
-* When WalletKit itself cannot take a remote request (transaction data it cannot process, no document that satisfies
-  the query, a reader certificate whose authentication was required and not established), it sends the error to the
-  verifier's response endpoint, and the wallet then shows its error screen, or for the certificate the trust alert
-  (the app has no setting for these, and `errorDispatchPolicy` does not apply to them).
-  A request whose reader certificate is not trusted is reported too, because WalletKit's `OpenId4VpConfiguration.errorDispatchPolicy` defaults to `.allClients`. The
-  reference app keeps the default; set `errorDispatchPolicy: .onlyAuthenticatedClients` in
-  `WalletKitConfigImpl.vpConfig` to withhold that report from a verifier that did not authenticate.
+  that is not offered (one whose blocked document cannot be left out, or one that
+  [Choosing Credentials For `multiple: true` Queries](#choosing-credentials-for-multiple-true-queries) leaves out)
+  is not checked.
+  WalletKit binds transaction data to SD-JWT and mdoc documents alike.
+* After OpenID4VP accepts a remote request, WalletKit reports query and transaction-data errors to the
+  verifier's response endpoint. When the wallet cannot build a disclosure for the accepted request, the
+  wallet attempts to send `access_denied`. The wallet shows its error screen.
+* If WalletKit's X.509 reader-certificate check rejects the reader after OpenID4VP accepts the request, the
+  wallet shows the trust alert. WalletKit sends `invalid_client` only when `errorDispatchPolicy`
+  is `.allClients`. The reference app keeps that default. Set `errorDispatchPolicy: .onlyAuthenticatedClients` in
+  `WalletKitConfigImpl.vpConfig` to withhold that trust error from a verifier that did not authenticate.
 * Back on the request screen declines a remote request (`RemoteSessionCoordinator.declineResponse`), unless the wallet
   has already tried to send its response: after a failed send, whether WalletKit reported the failure, the verifier
   rejected the response or the network failed, Back closes the request without a second answer, so the history keeps
   the first result. A failure before anything left the device, or a WalletKit authentication prompt cancelled with
-  `userAuthenticationRequired` on (it is off), then leaves the verifier to its own timeout. After a failed send, Retry
-  on the error screen sends nothing (WalletKit has put the session in its error state); Share on the request screen
-  sends the response again, as in the upstream app.
+  `userAuthenticationRequired` on (it is off), then leaves the verifier to its own timeout. After a failed send,
+  "Try again" on the loading screen resends the response prepared from the user's selection. After a successful
+  retry, tapping "Done" on the success screen opens the verifier's HTTPS redirect when supplied. For a presentation
+  inside issuance, the issuance flow receives the redirect and continues.
 
 Where a document location is an HTTP(S) link, "Open document" opens it in the browser. These
 details are informational: sharing still uses the existing share flow, and WalletKit binds each
@@ -886,6 +894,40 @@ transaction type and without document actions. Signing results appear in separat
 Before release, exercise QES approval and QES requests with transaction data: check the details under
 each applicable option, the document links where supplied, and the recorded details after
 restarting the app. Also check that requests without transaction data show no extra section.
+
+### Choosing Credentials For `multiple: true` Queries
+
+A DCQL credential query with `multiple: true` (OpenID4VP 1.0, section 6.1) accepts more than one credential, and
+WalletKit puts every matching credential into one option of the request screen. When such a query has two or more
+matches in an option, the user chooses which to share (`PresentationInteractorImpl.onRequestReceived` and
+`onResponsePrepare`; the option rules are in `logic-core`'s `PresentationCredentialQueriesDomain+Extensions.swift`, the
+screen's in `feature-common`'s `RequestDataUIModel.swift`):
+
+* Each match the user can choose is a card with a checkbox on the left of its header, "Share this document"
+  (`request_credential_choice_title`), and the document's own card inside it, as the options' cards have a radio
+  button. None is ticked at first, and Share stays disabled until every such query has a ticked match, unless the
+  query already has a match that is shared with its option. The checkboxes of an option that is not selected are
+  disabled; the choice is kept when the user switches options. VoiceOver reads the header with the document's name
+  ("Share this document, PID (SD-JWT VC)").
+* A credential for a query that accepts one credential, and the only match of a query, are shared with their option.
+  In an option that offers a choice they show a ticked checkbox the user cannot change; an option with no choice
+  shows no checkboxes.
+* A match that carries transaction data is always shared; in an option that offers a choice it shows a ticked
+  checkbox the user cannot change. WalletKit authorizes the transaction with the credential it assigned it to.
+* A revoked, suspended or unrecognised match is left out of its option when every query it answers accepts more than
+  one credential and keeps a match that is not blocked, and it carries no transaction data; the user chooses among
+  the rest when two or more remain, and a single remaining match is always shared.
+  Otherwise the whole option is left out (see [Revocation And Status Checking](#revocation-and-status-checking)).
+* Share sends the shared credentials under the option's name, and each keeps the query ids WalletKit gave it.
+  WalletKit checks the selection again before anything is sent and refuses one that leaves a required credential set
+  unsatisfied.
+* An option that would give a query that accepts one credential two of them is not offered. WalletKit builds such an
+  option when two `credential_sets` name the same query, but refuses to send it (OpenID4VP 1.0, section 8.1). Nor is
+  an option in which a query has no credential the screen can show.
+* Proximity presentations and the Digital Credentials API offer no such choice: their requests carry no DCQL queries.
+
+Before release, exercise a `multiple: true` request with two or more matching credentials: share one, then several,
+and check what the verifier receives; repeat with `credential_sets` alternatives and with a blocked match.
 
 ### Relay Attack Risk In Presentation Flows
 
@@ -990,9 +1032,12 @@ web presentment through Apple's Identity Document Services APIs.
 Production tasks:
 
 * Confirm entitlement approval for Digital Credentials API / Mobile Document Provider.
-* Confirm the main app and extension provisioning profiles contain the required entitlements.
+* Provision the main app and the Identity Document Provider extension for Digital Credentials API / Mobile
+  Document Provider. Keep their approved mobile document types in sync. The extension uses this entitlement
+  to restore registrations after the user re-enables the wallet in iOS Settings.
 * Confirm App Group and Keychain Sharing values match for the main app and extension.
-* Confirm only production-supported document types are listed in `EudiWallet.entitlements`.
+* Confirm only production-supported document types are listed in `EudiWallet.entitlements` and
+  `EudiReferenceWalletIDProvider.entitlements`.
 * Confirm registration and deregistration behavior for active, expired, revoked, and deleted
   documents.
 * Confirm the extension authorization UI clearly shows requester identity, requested attributes,
@@ -1009,11 +1054,21 @@ Current registration behavior:
   registered, and websites reported "no eligible IDs". While `notDetermined` the store is touched only to register a
   document: reading its registrations in that state did not return on the simulator.
 * Only CBOR documents are registered (`document.docDataFormat == .cbor`).
-* Registrations are reconciled against storage rather than tracked incrementally, so a document deleted in the app is deregistered, and a registration left behind by an earlier build is removed after login by a pass that runs in a task of its own once the dashboard has loaded the documents, so a slow registration store holds up neither the tabs nor the background checks. Passes run one at a time (`SerialCheckRunner`).
+* When the user re-enables the wallet as a document provider in iOS Settings, the extension loads shared wallet
+  documents and reconciles registrations through `performRegistrationUpdates()`. The same offering and
+  eligibility checks apply while the main app is closed.
+* Registrations are reconciled against shared storage. A document deleted in the app is deregistered, and a
+  registration left behind by an earlier build is removed after login. The dashboard starts the registration pass
+  in its own task, so a slow registration store holds up neither the tabs nor the background checks. Each
+  process serializes its passes (`SerialCheckRunner`). After applying a pass, it repeats if it can read a different
+  set of eligible registrations.
 * A document with a revocation record (revoked, suspended or unrecognised) is not registered, and the registrations are
-  updated whenever a revocation check stores or clears a record; when the records cannot be read nothing is
-  registered, as on Android. The extension also declines a request that would include such a document
-  (`RequestAuthorizationInteractor.loadRequestData`). See [Revocation And Status Checking](#revocation-and-status-checking).
+  updated whenever a revocation check stores or clears a record. If the documents cannot be read, current
+  registrations stay in place when the revocation records are readable and have no blocked document IDs.
+  Unreadable revocation records, or unreadable documents with known blocked IDs, cause withdrawal.
+  The extension does not offer an option that would include a blocked document, and declines
+  the request when no option is left (`DocumentProviderPolicy.options`,
+  `RequestAuthorizationInteractor.loadRequestData`). See [Revocation And Status Checking](#revocation-and-status-checking).
 * Settings has a switch, "Allow document requests from apps and websites (DC API)", which is on by default and shown
   only on iOS 26 and later. While it is off, nothing is registered and every registration is withdrawn when the user
   turns it off (`Prefs.Key.offerDocumentsToApps`, on by default in `PrefsControllerImpl`). The extension declines a
@@ -1026,14 +1081,17 @@ Current request handling:
   asks for the wallet PIN or biometrics first, with the same screen as the app's login, and reads the
   request's documents only after that. No requested value is shown before the user has authenticated.
 * Accept asks for the PIN or biometrics again before the response is sent.
+* The request is answered with one document of each requested type the wallet holds. When it holds several of a type,
+  the sheet shows "Option 1 of N" cards with a radio button, one document of each type in each and the first
+  selected, as the request screen offers its options (`DocumentProviderPolicy.options`). The portrait notice and
+  Accept's confirmation follow the selected option.
 * The request is validated once, when it is loaded, so each request writes one history entry. Accept sends only the
-  documents and claims the sheet showed (`DocumentProviderSelection`), after reading their revocation records
-  again, and then completes that entry. Each document's claims are worked out from that document alone, and a
-  document with none of them is left out, so documents of the same type with different claims are each sent with
-  their own. A request declined while it loads, after its validation, or one
-  the user rejects with the Reject button, is recorded as not completed, with the reason; once Accept or a decline has
-  recorded the outcome, Reject only closes the sheet. A sheet dismissed another way leaves the entry not completed,
-  without a reason.
+  selected option's documents and the claims the sheet showed for them (`DocumentProviderSelection`), after reading
+  their revocation records again, and then completes that entry. Each document's claims are worked out from that
+  document alone, and a document with none of them is left out. A request declined while it loads, after its
+  validation, or one the user rejects with the Reject button, is recorded as not completed, with the reason; once
+  Accept or a decline has recorded the outcome, Reject only closes the sheet. A sheet dismissed another way leaves the
+  entry not completed, without a reason.
 * The requester is shown without the verified badge and behind the warning "The identity of this
   relying party could not be verified"; Accept stays disabled until the user acknowledges it, as on
   Android. Without a website origin the requester gets the generic name, not the one in its
@@ -1050,7 +1108,10 @@ Production validation:
 * Confirm the document is registered with the system.
 * Trigger a web presentment request.
 * Confirm the extension appears and can authorize or deny the request.
-* Delete the document and confirm its registration is removed; revoke or suspend it and confirm that its registration is withdrawn and that the extension declines a request for it.
+* Close the wallet, turn "Allow on Websites" off and back on in iOS Settings, and repeat the request.
+  Verify the document appears without reopening the wallet. With the wallet's own DC API switch off, repeat
+  the iOS toggle and verify the document stays unavailable.
+* Delete the document and confirm its registration is removed; revoke or suspend it and confirm that its registration is withdrawn and that the extension declines a request for it, or, while other documents of its type are held, offers only those.
 
 ## Trust Store
 
@@ -1074,6 +1135,27 @@ var staticRootCertificates: [Data] {
 }
 ```
 
+The trusted lists are authenticated by their signer. `EtsiTrustSource` requires
+`loteSignerTrustAnchors`, and WalletKit accepts a list only when the first certificate of its `x5c`
+header is valid now, is one of those anchors or chains to one of them, and verifies the list's JWS
+signature. The signer's chain is evaluated offline and without a revocation check, whatever
+`revocationPolicy` is set to. With no anchor, or with any anchor that is not a readable DER
+certificate, even beside valid ones, every list is rejected. The checks of issued documents and
+status lists then fall back to the static list, while reader trust, signed issuer metadata and
+registration certificates have no fallback and fail. Issuance (with `requireSignedMetadata: true`)
+and every presentation whose relying party authenticates are then refused; a proximity reader that
+sends no reader authentication still reaches the request screen behind its warning. The reference
+app passes `pidissuerca02_eu`, the CA that issues the development lists' signing certificate, loaded
+by name like the fallback certificates:
+
+```swift
+var loteSignerTrustAnchors: [Data] {
+  ["pidissuerca02_eu"].compactMap { loadCertificate($0) }
+}
+```
+
+A `customJwtSignatureVerifier` on `EtsiTrustSource` replaces this check; the reference app sets none.
+
 `trustConfiguration` also decides how each check applies:
 
 * `defaultPolicy` governs the certificate that signs each issued document, validated against the
@@ -1091,10 +1173,15 @@ var staticRootCertificates: [Data] {
   document, not the certificate that signs the issued documents, which is the `defaultPolicy` check.
   The app passes it to each issuer as `issuerMetadataPolicy`; see
   [Issuer Configuration: `issuersConfig`](#issuer-configuration-issuersconfig).
-* `statusTrustPolicy` governs the signer of each status list, validated against the
-  access-certificate list. `.enforce` fails the status check when the signer is not trusted; the app
-  then records a refresh failure and the document keeps its last known state. `.warning`, the
-  reference value, accepts the list whatever its signer.
+* `statusTrustPolicy` governs the signer of each status list. The revocation check passes the
+  document's doc type (the `vct` for an SD-JWT), and WalletKit validates the signer against the
+  status context of that type: `PIDStatus` for the PID, and likewise for the other ETSI types. The
+  context comes from each trust source's `contextTypeMappings` (the static fallback classifies the
+  mDL by default), so a doc type that neither source classifies has none and its signer cannot be
+  validated. `.enforce` fails the status check when the signer is not trusted; the app then records
+  a refresh failure and the document keeps its last known state. `.warning`, the reference value,
+  accepts the list once its signature verifies, whatever its signer. A registration certificate's
+  status list is validated against the registration-certificate status context instead.
 * `revocationPolicy` (`PkixRevocationPolicy`) on `EtsiTrustSource` and on `StaticListTrustSource` decides whether
   and how PKIX chain validation checks certificate revocation: `.disabled`, `.ocspOnly`, `.ocspPriority` (OCSP, then
   CRL), `.crlOnly` or `.crlPriority` (CRL, then OCSP). Every policy other than `.disabled` needs a positive answer:
@@ -1111,6 +1198,12 @@ var staticRootCertificates: [Data] {
 Production guidance:
 
 * Replace the demo LoTE endpoints in `trustConfiguration` with your production trusted-list locations.
+* Set `loteSignerTrustAnchors` to your scheme operator's list-signing certificate, or to a CA that issues
+  only such certificates. A CA that also issues other certificates, as `pidissuerca02_eu` does for the
+  development lists, lets any certificate it issues sign a list. Ship the anchor with the app and test
+  that the lists load, since a missing anchor rejects every list. Plan the anchor's rotation: the list
+  signer must be valid when a list is checked, so ship a new anchor before the operator signs with a
+  new certificate.
 * Set a `revocationPolicy` other than `.disabled` on the production `EtsiTrustSource`. `.disabled` suits only the
   development trust lists. Choose the method your PKI serves: with `.ocspOnly`, every certificate below a
   list entry, in every chain the wallet validates, must name an OCSP responder that answers for it; `.crlOnly`,
@@ -1121,8 +1214,11 @@ Production guidance:
   it too, or record why it stays at `.warning`.
 * Confirm that every SD-JWT PID issuer sends an `x5c` chain, since only then is the signer checked
   against the trusted lists.
-* Keep `requireSignedMetadata` at `true`. Set `statusTrustPolicy` to `.enforce` once the status-list
-  signers of your issuers validate against the access-certificate list.
+* Keep `requireSignedMetadata` at `true`. Set `statusTrustPolicy` to `.enforce` once every doc type
+  that carries a status list is classified in a trust source and its status-list signers
+  validate against its status context; until then, the status check of an unclassified type fails.
+* Have your status-list issuers set `exp`. The wallet refuses a status list past its `exp`, but does not
+  compare a list's age with `iat` plus `ttl`, so a list that carries only `ttl` is accepted however old it is.
 * Keep `readerTrustPolicy` at `.enforce`, so that a request whose reader authentication fails is refused: an
   OpenID4VP request whose reader access certificate chain is not trusted and a BLE reader
   whose signature or certificate chain does not validate. `.warning` lets such a signed OpenID4VP request proceed
@@ -1316,13 +1412,14 @@ case .PROD:
 | `clientId` | Wallet client identifier known to the issuer or authorization server. | Use the registered production wallet client ID. |
 | `keyAttestationsConfig` | Wallet/key attestation provider used during issuance. `popKeyOptions` keeps the client-attestation proof-of-possession key in the Secure Enclave; without it WalletKit creates a software key. | Use the production wallet attestation provider, and keep `popKeyOptions`. |
 | `authFlowRedirectionURI` | Redirect URI used after authorization. | Must match the issuer's client registration exactly. With the default sign-in sheet it is not registered in `Wallet.plist`, because the sheet captures the redirect itself; use a scheme unique to the wallet. |
-| `authorizationFlowHandler` | Presents the issuer's sign-in during the authorization code flow and returns the redirect. Optional; without it WalletKit uses `ASWebAuthenticationSession`. | Leave unset to keep the system sheet, as the reference build does. A custom handler must present the sign-in in `ASWebAuthenticationSession` or the system browser, never in an embedded web view (RFC 8252); with the system browser the app must receive the redirect itself (a registered scheme or universal link) and route it to the handler, which the app's deep-link handling does not do. It can set `prefersEphemeralWebBrowserSession` so that the sign-in does not share Safari's cookies; users then sign in each time. It must complete on `authFlowRedirectionURI`, as the default sheet does, and return that URL exactly as received: WalletKit takes `code`, `state` and `iss` from the returned URL without checking its host or path, and relies on the `state` check that follows. Any error it throws fails the issuance and reaches the app unchanged, and the app shows its message to the user. |
+| `authorizationFlowHandler` | Presents the issuer's sign-in during the authorization code flow and returns the redirect. Optional; without it WalletKit uses `ASWebAuthenticationSession`. | Leave unset to keep the system sheet, as the reference build does. A custom handler must present the sign-in in `ASWebAuthenticationSession` or the system browser, never in an embedded web view (RFC 8252); with the system browser the app must receive the redirect itself (a registered scheme or universal link) and route it to the handler, which the app's deep-link handling does not do. It can set `prefersEphemeralWebBrowserSession` so that the sign-in does not share Safari's cookies; users then sign in each time. For an authorization-code response, it must complete on `authFlowRedirectionURI` and return the full redirect unchanged. WalletKit reads `code`, `state` and `iss` from that URL and relies on the `state` check that follows. For dynamic issuance, return the presentation request URL captured on a registered wallet scheme distinct from the authorization callback scheme. When the wallet cancels an issuance task, such as when a new offer replaces it, the handler must cancel the pending authorization, dismiss any browser UI it owns, and throw `CancellationError`. The app handles `CancellationError` quietly. Other errors follow the usual issuance error handling. |
 | `authResponseIssChecking` | Whether the `iss` parameter of the issuer's authorization response is checked (RFC 9207). `.never` does not check it; `.ifSupported` requires it when the authorization server advertises `authorization_response_iss_parameter_supported` and checks any `iss` it receives against that server; `.required` also fails the issuance when the server does not advertise it. | The reference app sets no value and does not check `iss`, like the Android wallet. In production use `.ifSupported`, or `.required` once every issuer's authorization server supports it. |
 | `parUsage` | Pushed authorization request (PAR) usage policy. Use `.required(authorizationCodeDPoPBinding:)` to require PAR, optionally binding the authorization code to DPoP. | Prefer `.required(authorizationCodeDPoPBinding: true)` where the production profile requires PAR with sender-constrained authorization codes. |
 | `allowPlainJwtProof` | Credential proof policy. `false` (default) is HAIP-compliant: only attested proofs are sent (`attestation`, or `jwt` with a Wallet Provider key attestation). `true` additionally accepts plain `jwt` proofs (ES256/ES384/ES512) without key attestation, so the proof key is no longer attested. | Keep `false`. Set `true` only for a specific issuer that does not support key attestation, after a documented risk decision. |
 | `requireDpop` | Whether DPoP is required. With `true`, issuance stops when the authorization server advertises no DPoP algorithms or issues an access token that is not a DPoP token. | Prefer `true` where the production profile requires sender-constrained tokens. |
 | `issuerMetadataPolicy` | Signed-metadata policy. `trustConfiguration.issuerMetadataPolicy` requires signed issuer metadata whose signer validates against the access-certificate list (`wrpacProviders`), since `requireSignedMetadata` is `true`. WalletKit's default, `.ignoreSigned`, accepts unsigned metadata. | Keep `trustConfiguration.issuerMetadataPolicy`. |
 | `validateRegistrationCertificate` | Whether the issuer's registration certificate is validated during issuance. WalletKit's default is `false`. | Pass `validateIssuerRegistrationCertificate`; see [Registration Certificates: The Second Trust Layer](#registration-certificates-the-second-trust-layer). |
+| `rejectMissingMandatoryClaims` | Whether an issued credential that lacks a claim the issuer's metadata marks `mandatory: true` (OpenID4VCI 1.0, Appendix B.2) is refused. With `true`, the credential is not stored, its issuance fails with a `WalletError` whose code is `.issuanceRequestFailed`, and, for an immediate or pending issuance whose issuer gave a `notification_id`, the issuer receives `credential_failure`. WalletKit's default is `false`. | The reference app sets no value and stores such a credential, like the Android wallet. Set `true` where your profile expects the wallet to refuse a credential without its mandatory claims, as the EUDI Wallets Launchpad tests do, and test issuance from every production issuer with it on. |
 | `encryptionSupportConfig` | Credential request and response encryption. With `credentialResponseEncryptionPolicy: .supported` (wallet-kit's default) the wallet encrypts whenever the issuer's metadata advertises encryption, and otherwise exchanges plain JSON over TLS; `.required` refuses an issuer that does not support encryption. `ecConfig`, `rsaConfig` and `supportedEncryptionMethods` restrict key types and methods. | Prefer `.required` where the production profile mandates encrypted credential responses and every production issuer supports them. |
 | `order` | Display/order preference for scoped issuance. | Use deterministic ordering approved by product owners. |
 | `logoOrigins` | Origins, besides the issuer's own, that this issuer's logo may load from (`IssuerLogoOrigins`); default none. | List only the origins your issuer serves its logo from. See [CONFIGURATION.md](CONFIGURATION.md). |
@@ -1332,7 +1429,9 @@ Rules:
 * Use HTTPS.
 * Do not include demo issuers in production.
 * Do not point production wallets to development or staging issuers.
-* Confirm issuer metadata contains only production credential configurations.
+* Confirm issuer metadata contains only production credential configurations, and that each credential an issuer
+  delivers carries the `doctype` or `vct` of the configuration it was requested for: WalletKit refuses any other, and
+  that document is not added.
 * Confirm issuer credential signing keys, status endpoints, and trust chains are production keys.
 * Confirm issuer and wallet agree on redirect URI, client ID, PAR, DPoP, the authorization response's `iss` check (`authResponseIssChecking`), proof type (`allowPlainJwtProof`), credential encryption (`encryptionSupportConfig`), and attestation policy.
 
@@ -1419,8 +1518,9 @@ Current code configures `documentIssuanceConfig` with:
 * Background reissuance rule (`reIssuanceBackgroundRule`):
   * `backgroundIntervalSeconds: 300`
 
-The revocation and re-issuance workers start when the dashboard first opens, after login or PIN
-creation, never at launch; see [Revocation And Status Checking](#revocation-and-status-checking).
+The revocation, re-issuance and deferred issuance workers start when the dashboard first opens, after login or PIN
+creation, never at launch; see [Revocation And Status Checking](#revocation-and-status-checking) and
+[Deferred Issuance](#deferred-issuance).
 
 `.rotateUse` with `batchSize: 1`, the default for every document type other than the PID, gives a document one
 credential and one device key for its whole validity. Every presentation of it, to every verifier, carries the same
@@ -1473,9 +1573,11 @@ The revocation and re-issuance workers start when the dashboard first opens, aft
 creation, and the documents are loaded at the same point. Start-up loads none, and a presentation link
 opened before login is kept without starting its session (see
 [Deep Links And Redirect URIs](#deep-links-and-redirect-uris)). The first revocation check
-runs 30 seconds after the workers start, and later checks follow every `revocationIntervalSeconds`.
-WalletKit keeps each status list it has verified, per address and while the app runs, until the
-list's `ttl` or `exp` ends. A check within that time reads the kept list, so a change of status shows once the list
+runs 30 seconds after the workers start, and later checks follow every `revocationIntervalSeconds`. The deferred
+issuance work manager starts with them (see [Deferred Issuance](#deferred-issuance)).
+WalletKit keeps each status list it has verified, per address, doc type and trust configuration and while the
+app runs, until `ttl` after the fetch or the list's `exp`, whichever comes first; a list with neither is fetched at
+every check. A check within that time reads the kept list, so a change of status shows once the list
 is fetched again, not at the next check. A list that cannot be fetched or verified is not kept.
 Only the factory reset calls `WalletWorkScheduler.stop()`; otherwise the workers run until the process ends. A
 failed reset starts them again at once, and after a reset they start with the dashboard, after the next login. The
@@ -1498,13 +1600,17 @@ The rules are the Android wallet's (`RevocationRecordUpdate`, Android's `revocat
   records that status. A record stored before the status was kept counts as unrecognised too, so the
   next check that reads the document's status replaces or clears it.
 * Every record blocks the document. A revoked, suspended or unrecognised document is left out of
-  proximity presentations, and a remote request does not offer an option that holds one: the wallet
-  never offers an option with a blocked document removed. The documents that match one
-  `multiple: true` query form a single option, so it is not offered when one of them is blocked
+  proximity presentations, and a remote request does not offer an option that holds one. The one
+  exception is a match that answers only `multiple: true` queries, each of which keeps a match that is
+  not blocked, and that carries no transaction data: it is left out of its option and the user chooses
+  among the rest, if two or more remain (see
+  [Choosing Credentials For `multiple: true` Queries](#choosing-credentials-for-multiple-true-queries)).
+  Otherwise the wallet never offers an option with a blocked document removed
   (`PresentationInteractorImpl.onRequestReceived`). If the records cannot be read, the request fails
   rather than offer a blocked document. The Digital Credentials API registrations leave them out;
-  the extension declines a request that would include one, when it loads and again on Accept, and
-  declines when the records cannot be read (`WalletKitController.reconcileRegistrations`,
+  the extension leaves out every option that would include one, declines the request when none is
+  left, checks the selected option again on Accept, and declines when the records cannot be read
+  (`WalletKitController.reconcileRegistrations`, `DocumentProviderPolicy.options`,
   `DocumentProviderPolicy.checkRequest`). The documents list, the details screen and the issuer card
   show a suspended document as suspended and the others as revoked; the list's "Revoked" filter
   lists all of them.
@@ -1524,14 +1630,14 @@ The rules are the Android wallet's (`RevocationRecordUpdate`, Android's `revocat
   block. If the original is blocked while a re-issue is already under way (the issuer's sign-in), the
   re-issue still completes, as the issuer chose to issue; the revocation check then runs at once
   (`WalletWorkScheduler.scheduleRevocationCheck(afterReIssueOf:)`), so the new copy's own status is read without waiting
-  for the interval. The background worker does the same after each renewal, and so does the documents tab when a
-  deferred re-issuance delivers its credential. The check runs only if the original had a record, and not while the
-  checks are stopped. The Android wallet applies the same rules.
+  for the interval. The background worker does the same after each renewal, and so does the deferred issuance work
+  manager when a deferred re-issuance delivers its credential. The check runs only if the original had a record, and
+  not while the checks are stopped. The Android wallet applies the same rules.
 * A renewed document, manual or background, keeps the original's bookmark, as on Android.
-* Deleting a document deletes its revocation record, refresh failure, bookmark and failed re-issuance record
-  (`WalletKitControllerImpl.deleteRecords(of:)`, as Android's `deleteDocumentRecords`); its history stays. A
-  re-issued or deferred original loses its records too, but a re-issued original keeps its revocation record until
-  the check after the re-issue has read it.
+* Deleting a document deletes its revocation record, refresh failure, bookmark, failed re-issuance record and deferred
+  issuance entry (`WalletKitControllerImpl.deleteRecords(of:)`; Android's `deleteDocumentRecords` deletes the records
+  it keeps); its history stays. A re-issued or deferred original loses its records too, but a re-issued original
+  keeps its revocation record until the check after the re-issue has read it.
 * A background re-issuance that cannot renew a document leaves a failed re-issuance record
   (`FailedReIssuedDocument`): the document's issuer card opens by itself and says "The wallet could not
   renew this document automatically. Use Reissue document to try again." Each background round replaces
@@ -1551,6 +1657,85 @@ Production decisions:
 * Define behavior when status endpoints are unavailable.
 * Define UX for revoked, suspended, expired, or unknown-status documents.
 * Include revocation and status checking in test plans.
+
+## Deferred Issuance
+
+Current code:
+
+```swift
+var deferredIssuanceConfig: DeferredIssuanceConfig {
+  DeferredIssuanceConfig(initialPollingDelaySeconds: 5, failureRetryDelaySeconds: 30)
+}
+```
+
+When an issuer defers a credential, WalletKit stores the document as deferred and the wallet keeps an entry for it
+in the app's SwiftData store (`SDDeferredIssuance`): when to ask next, the issuer's last interval and the entry's
+state. The deferred issuance work manager (`DeferredIssuanceWorkManager`) asks for each document when its entry is
+due, one at a time and the one that fell due earliest first. It starts with the other workers when the dashboard
+first opens after login, and asks only while the wallet is unlocked and in front (`WalletSessionStatusProvider`, kept
+up to date by `SessionLockController`); a request already sent when the wallet locks finishes, and the next one waits
+until the wallet is active again. Nothing is requested while the app is closed: documents that fell due meanwhile are
+asked for when the wallet is next unlocked. Only the factory reset stops it (`WalletWorkScheduler.stop()`).
+
+Timing (`DeferredIssuanceSchedule`):
+
+* The interval the issuer sends, when it defers a credential or answers that it is still pending, is waited in full
+  plus one second, so an issuer that rounds the time left down is not asked a moment too early.
+* When the issuer sends no interval, or 0, the last valid interval is waited, or `initialPollingDelaySeconds` if
+  there is none. There is no lower or upper limit; a long wait is slept an hour at a time, which only reads the
+  entries again.
+* The next attempt is written before each request, so an app closed before the answer arrives does not ask again at
+  once when it opens. If it cannot be written, nothing is asked.
+
+How a failed request is handled (`DeferredRequestFailure`):
+
+* A failed request, a refusal by the issuer, an HTTP error, a lost connection or an answer WalletKit cannot read, is
+  asked again after `failureRetryDelaySeconds` or the issuer's last interval, whichever is longer, with no limit,
+  unless one of the cases below applies. The documents tab shows the document as "Issuance failed" until an answer
+  that it is still pending, or the credential, clears it. This is kept in memory only: after a new launch the document
+  shows as pending until a request fails again.
+* Issuer metadata that cannot be verified (unsigned or untrusted signed metadata) is asked again in the same way. It
+  fails before the issuer is asked, and an unreachable trust list, a wrong device clock or stale signed metadata
+  fail the same way as an untrusted issuer.
+* A credential whose trust WalletKit cannot evaluate (`trustEvaluationUnavailable`), for example while a trust list
+  cannot be loaded, is asked again too. The issuer has already delivered it, so an issuer that serves a credential only
+  once answers the next request with `invalid_transaction_id` (below).
+* A credential WalletKit refuses (a `doctype` or `vct` other than the one requested, or, with
+  `rejectMissingMandatoryClaims` on, a missing mandatory claim) is asked again too. The issuer has already delivered
+  it, so an issuer that serves a credential only once answers the next request with `invalid_transaction_id` (below).
+* An issuer, registration or credential the wallet cannot trust (an untrusted mdoc chain or SD-JWT `x5c`, a trust
+  error WalletKit raises on the credential, an invalid or refused registration certificate) stops the requests. The
+  wallet never deletes the document itself: it stays in the documents tab as "Issuance failed", also after a new
+  launch, until the user deletes it.
+* A transaction the issuer no longer knows (`invalid_transaction_id`: never issued, or already used) is stored as
+  failed and no longer asked for; the document stays as "Issuance failed" until the user deletes it. An access token
+  the issuer rejects (`invalid_token`) is asked again like any other failure. When there is a refresh token,
+  WalletKit first refreshes the access token and asks once more itself.
+* A failure of the wallet itself (missing document metadata, an entry that cannot be read or written around the
+  request, an issued credential that cannot be read back) leaves the entry as it was, does not show the document as
+  failed, and asks again after `failureRetryDelaySeconds` while the app runs.
+
+Deleting a deferred document waits for the request under way for it (`DeferredRequestGate`): a credential that
+arrives meanwhile is dropped and the document is removed. A request that a deletion holds back is asked again after
+`failureRetryDelaySeconds`, a wait kept in memory for this run of the app. Deleting a document removes its entry. When a
+deferred re-issue delivers its credential, the revocation check runs at once (see
+[Revocation And Status Checking](#revocation-and-status-checking)).
+
+The documents tab highlights a document whose deferred credential arrived, and announces it to VoiceOver ("Issued
+to your wallet: …"), the first time the list shows it, also when the tab was not open, after a lock or while a filter
+hid it (`WalletKitController.markIssuedDeferredDocumentsSeen`); nothing is pointed out while the tab is hidden. The
+deletion dialog of a deferred document closes once the document is issued, and the list is not reloaded while the
+filters are open.
+
+Production decisions:
+
+* Agree `initialPollingDelaySeconds` and `failureRetryDelaySeconds` with the issuers' capacity; both must be above 0,
+  and short values increase the load on the deferred credential endpoint.
+* Confirm the issuers send an `interval` with deferred and pending answers.
+* Decide how users are told about a deferred document that can no longer be issued; the reference app shows it as
+  failed and leaves its deletion to the user.
+* Include deferred issuance in test plans: pending answers, issuance, failures, an untrusted issuer, an expired
+  access token, and deletion while a request is under way.
 
 ## RQES Configuration
 
@@ -1673,6 +1858,7 @@ The app currently registers these schemes in `Wallet/Wallet.plist`:
 <string>mdoc-openid4vp</string>
 <string>openid4vp</string>
 <string>haip-vp</string>
+<string>eu-eaap</string>
 <string>openid-credential-offer</string>
 <string>haip-vci</string>
 <string>rqes</string>
@@ -1681,10 +1867,14 @@ The app currently registers these schemes in `Wallet/Wallet.plist`:
 Production guidance:
 
 * Use production-specific custom schemes where allowed, for example `eu.example.wallet.openid4vp`. A scheme opens a
-  flow only if it contains that flow's action name (`openid4vp`, `haip-vp`, `credential-offer`, `haip-vci`, `rqes`)
-  and is listed in the first `CFBundleURLTypes` entry, or after you extend `DeepLink.Action` (see
-  [DeepLink Schemas configuration](CONFIGURATION.md#deeplink-schemas-configuration)).
+  flow only if it contains that flow's action name (`openid4vp`, `haip-vp`, `eu-eaap`, `credential-offer`,
+  `haip-vci`, `rqes`) and is listed in the first `CFBundleURLTypes` entry, or after you extend `DeepLink.Action`
+  (see [DeepLink Schemas configuration](CONFIGURATION.md#deeplink-schemas-configuration)).
 * Keep only schemes required by supported production protocols.
+* Keep `eu-eaap`. Clause 6.4.1 of ETSI TS 119 472-2 V1.2.1 requires an EUDI Wallet to support this custom scheme
+  for its OpenID4VP authorization endpoint, and Commission Implementing Regulation (EU) 2024/2982, as amended by
+  Commission Implementing Regulation (EU) 2026/1731, makes that clause binding on wallet providers. Every EUDI
+  Wallet registers it, so another wallet on the device can receive the same link, as with the other shared schemes.
 * Register redirect URIs with issuers, verifiers, and QTSPs exactly.
 * Avoid generic schemes where they increase collision or hijacking risk.
 * Validate scheme, path, host, query parameters, request objects, and expected flow type.
@@ -1710,8 +1900,8 @@ How the reference app handles a wallet link (`DeepLinkController.handleDeepLinkA
   with the transaction-code error (`DocumentOfferInteractor.processOfferRequest`).
 * Each presentation screen works on the session its route carries (`PresentationInteractorImpl`,
   `ProximityInteractorImpl`); a session started later cannot take its place.
-* Back on a request screen ends that presentation only: a remote request sends the decline, and a proximity
-  request stops its Bluetooth session, so the reader can no longer read from the wallet
+* Back on a request screen ends that presentation only. It declines a remote request if the wallet has
+  yet to attempt an answer. For proximity, it stops the Bluetooth session, so the reader can no longer read from the wallet
   (`BaseRequestViewModel.declineRequest()`).
 * The verifier's `redirect_uri` after a presentation is never treated as a wallet link: the success screen
   opens it in the browser only if it is an `https` link with a host (`URL.openInBrowser(using:)`,
@@ -1771,18 +1961,17 @@ The app uses one ephemeral `URLSession` that keeps no cookies and no response ca
 Modules/logic-api/Sources/Provider/NetworkSessionProvider.swift
 ```
 
-A cookie one relying party sets is therefore never sent to another through that session. Three paths sit outside it,
-and the app can change only the second:
+A cookie one relying party sets is therefore never sent to another through that session. WalletKit
+uses the session to fetch SD-JWT issuer keys when the credential carries no `x5c` chain. Issuer sign-in
+and RQES use separate sessions.
 
-* WalletKit fetches an SD-JWT issuer's keys, when the credential carries no `x5c` chain, with
-  `URLSession.shared`.
 * WalletKit's sign-in sheet for issuers (`ASWebAuthenticationSession`, used unless `OpenId4VciConfiguration` is given
   an `authorizationFlowHandler`) is not ephemeral, so it shares Safari's cookies: an issuer can recognise the browser
   across issuances, and the wallet's reset does not clear them. The reference build keeps this default.
 * The RQES library (`rqes-csc-swift`, `HTTPService`) calls the QTSP with `URLSession.shared`, whose cookies
   and response cache the app shares; the reset clears both.
 
-Only WalletKit and the RQES library can change the first and the last.
+The RQES library controls its choice of HTTP session.
 
 iOS App Transport Security applies to `URLSession` connections by default. Production must keep TLS
 validation strict.
@@ -2001,7 +2190,10 @@ recorded as received (see below). In detail:
 
 * a presentation entry records the requested and presented claims as attestation type (mdoc `docType` or SD-JWT VC
   `vct`) and claim paths, without values, and the relying party's details WalletKit has for it: name, identifier,
-  contacts, intermediary, purpose, privacy policy, registrar and data protection authority;
+  contacts, intermediary, purpose, privacy policy, registrar and data protection authority. An entry for a
+  presentation that was not completed keeps the claims requested. The claims that hold an SD-JWT VC together (`iss`,
+  `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `cnf`, `_sd`, `_sd_alg`, `vct`, `vct#integrity`, `status`) are not
+  recorded as presented;
 * the entry also records the transaction data the request carried, decoded and otherwise unchanged
   (`transactionalData`). For a signing request this includes document labels, locations, hashes, any one-time password
   for document access and the whole content of a document carried in the request. History shows the same fields
@@ -2064,17 +2256,18 @@ Production rules:
 Settings offer "Reset wallet", as on Android. A confirmation lists what will be deleted, the PIN or biometrics
 confirm it, and a screen runs the reset (`WalletResetControllerImpl`, `logic-authentication`). In this order:
 
-1. The background checks stop (`WalletWorkScheduler.stop()`). A start of the checks already under way finishes
-   first and the checks are then stopped, as on Android. The reset waits for that start and for a check under way
-   for at most `WalletKitConfig.workerStopTimeoutSeconds` (30 s) in all, and fails without deleting anything if a
-   check is still running then, so a re-issuance cannot store a document halfway through. Once the stop has begun
-   no extra revocation check runs, and the checks cannot be scheduled again while the reset runs.
+1. The background checks and the deferred credential requests stop (`WalletWorkScheduler.stop()`). A start of the
+   checks already under way finishes first and the checks are then stopped, as on Android. The reset waits for that
+   start and for a check under way for at most `WalletKitConfig.workerStopTimeoutSeconds` (30 s) in all, and fails
+   without deleting anything if a check is still running then, so a re-issuance cannot store a document halfway
+   through. Once the stop has begun no extra revocation check runs, and the checks cannot be scheduled again while the
+   reset runs.
 2. WalletKit deletes every document, issued, deferred and pending, in up to two passes, and logs each deletion
    before it returns; the Digital Credential API registrations are updated with it, also when a deletion
    fails. The reset fails if the keychain still holds a document afterwards.
-3. The transaction history, then the bookmarks, revocation records, re-issuance failures and status refresh
-   failures; then the SwiftData store is erased and opened empty, so no deleted row stays readable in its
-   write-ahead log.
+3. The transaction history, then the bookmarks, revocation records, re-issuance failures, status refresh failures
+   and deferred issuance entries; then the SwiftData store is erased and opened empty, so no deleted row stays
+   readable in its write-ahead log.
 4. The keychain: the app's keychain service, with the PIN salt, hash and lockout state and the biometric key, and
    every generic-password and key item in the wallet's access group: document storage, the documents' keys that
    WalletKit's secure areas keep there (`KeyChainSecureKeyStorage`), those of deferred documents included, and
@@ -2108,8 +2301,8 @@ Data already shared with relying parties is outside the wallet.
 
 Logging appears in several areas:
 
-* WalletKit log file through `logFileName`, written by debug builds only; it holds authorization codes, access
-  tokens and issued credentials.
+* WalletKit log file through `logFileName`, written by debug builds only; it holds issuance and presentation
+  details, such as authorization request URLs, transaction identifiers, session transcripts and nonces.
 * Transaction logging through `TransactionLogger`.
 * Each presentation's history entry keeps the outcome of the relying party's registration check
   (`RecordedRegistrationCheck`, stored beside the entry). Unless the registration was verified (it was not verified,
@@ -2228,7 +2421,7 @@ Production decisions:
 | --- | --- |
 | PIN length | Define minimum length and whether numeric-only is acceptable. |
 | PIN lockout policy | Defaults to 3 attempts then escalating lockouts of 30s, 90s, 5m (then 5m repeats). Tune via `AuthenticationConfig.maxFailedPinAttempts` and `pinLockoutDurations`. Decide whether the final tier should escalate further (wipe, support flow, device-credential step-up). See [PIN Throttle And Lockout](#pin-throttle-and-lockout). |
-| Session lock | The wallet locks after 60 seconds in the background or 5 minutes without interaction, on every screen; during an issuance, presentation or signing the background limit is 10 minutes, and while another screen (the RQES SDK's, the issuer's sign-in) covers the wallet the idle timeout pauses and 10 minutes covered requires login when the wallet's screen returns. An issuer's sign-in still open after 10 minutes locks the wallet. A lock dismisses what is presented, ends the covered state of the RQES SDK's or the sign-in screens and returns to login; after login the user starts again from the dashboard. A lock also ends a running presentation: a proximity session stops its Bluetooth transfer and advertising (`WalletKitController.stopPresentation()`), and so does a wallet link that returns the user to the dashboard. The proximity QR screen is the exception to the 10-minute limit: leaving the app there once its code is shown stops the session and closes the screen. Tune the timeouts in `AuthenticationConfig` and the screens in `ConfigUiLogic.protectedFlowRouteKeys`; see CONFIGURATION [Session lock configuration](CONFIGURATION.md#session-lock-configuration). The rules are the Android wallet's, except that on iOS the issuer's sign-in pauses the idle timeout: it shows inside the wallet's own scene. |
+| Session lock | The wallet locks after 60 seconds in the background or 5 minutes without interaction, on every screen; during an issuance, presentation or signing the background limit is 10 minutes, and while another screen (the RQES SDK's, the issuer's sign-in) covers the wallet the idle timeout pauses and 10 minutes covered requires login when the wallet's screen returns. An issuer's sign-in still open after 10 minutes locks the wallet. A lock dismisses what is presented, ends the covered state of the RQES SDK's or the sign-in screens and returns to login; after login the user starts again from the dashboard. A lock or a wallet link that returns the user to the dashboard ends an active presentation (`WalletKitController.stopPresentation()`). For remote presentation, the cleared coordinator refuses further sends. For proximity, Bluetooth transfer and advertising stop. The proximity QR screen is the exception to the 10-minute limit: leaving the app there once its code is shown stops the session and closes the screen. Tune the timeouts in `AuthenticationConfig` and the screens in `ConfigUiLogic.protectedFlowRouteKeys`; see CONFIGURATION [Session lock configuration](CONFIGURATION.md#session-lock-configuration). The rules are the Android wallet's, except that on iOS the issuer's sign-in pauses the idle timeout: it shows inside the wallet's own scene. |
 | Biometric opt-in | Decide whether biometrics are optional or required for specific operations. |
 | Biometric unlock switch | Turning biometric unlock on in Settings first asks for the wallet PIN (the PIN-or-biometric screen, as the factory reset does), then for Face ID or Touch ID; turning it off accepts the PIN or a biometric. Someone holding the unlocked phone who has enrolled a new biometric therefore cannot turn it on, as on Android. Keep the PIN step if you change the Settings screen. |
 | Device credential fallback | Decide whether passcode fallback is allowed. |
@@ -2829,6 +3022,10 @@ Before release candidate approval, test:
 * Incorrect PIN attempts and lockout; a change of the device date during a lockout (no effect) and a restart during
   one (it begins again).
 * A request with transaction data: every entry is shown before Share; one that cannot be shown in full is declined.
+* A `multiple: true` request with two or more matches: none ticked, Share disabled until one is; only the ticked
+  documents reach the verifier and the success screen; a blocked match is left out.
+* A remote send that fails before reaching the verifier: restore connectivity and tap "Try again". The
+  verifier receives the response prepared at consent once, and "Done" opens its HTTPS redirect if supplied.
 * A response that fails to send, then Back on the request screen: the verifier gets no second answer, and the history
   keeps the first result.
 * Biometric enablement (asks for the PIN first) and disablement (PIN or biometric); Back from the check changes
@@ -2847,14 +3044,15 @@ Before release candidate approval, test:
 * An offer from an issuer that is not configured refused; a partial issuance naming the documents not added.
 * The portrait notice, and Share or Accept asking for confirmation.
 * "Allow document requests from apps and websites (DC API)" off: registrations withdrawn, the extension declines.
-* A DC API request for claims that two documents of the same type hold between them: each document is sent with only
-  the claims the sheet showed for it.
+* A DC API request while the wallet holds two documents of a requested type: the sheet offers each as an option, the
+  first selected, and the verifier receives only the selected one, with the claims the sheet showed; the portrait
+  notice and Accept's confirmation follow the selected option.
 * A proximity request that several document sets satisfy offers the choice.
 * A BLE reader whose authentication fails is refused on the QR screen and receives nothing; a reader that sends no
   reader authentication raises the warning.
 * PID issuance from list.
 * Credential offer issuance by QR.
-* Authorization-code issuance redirect.
+* Authorization-code issuance redirect. Open a second offer while the first issuer browser is on screen. Check that the first browser closes and the second offer completes.
 * Deferred issuance.
 * Reissuance.
 * Reissuance of a revoked or suspended document: refused before the issuer is contacted; closing the refusal
@@ -2868,13 +3066,15 @@ Before release candidate approval, test:
   the code becomes ready. Control Center over the QR screen keeps the session and the screen (with
   `hideContentWhileCaptured` true, behind the cover). Leaving the app from the request screen keeps the session
   (10-minute limit).
+* Proximity: if the wallet reports a Bluetooth send failure, the error offers only Close. Close ends
+  the session and returns to the screen where proximity started. The user can then start a new presentation.
 * Proximity: the reader ends the Bluetooth session before the user answers: the request screen goes back and the
   presentation ends. A lock, or a wallet link that returns to the dashboard, ends the session and stops the
   advertising.
 * Proximity: Back on the request screen stops the Bluetooth session; the reader sees the session end, and a new
   presentation needs a new QR code.
-* Proximity reader without, or with a failing, reader certificate: the warning, no badge, Share
-  disabled until acknowledged.
+* Proximity reader with no reader authentication: the warning, no badge, Share disabled until
+  acknowledged. Failed reader authentication blocks the presentation under the reference configuration.
 * Relayed proximity engagement where feasible.
 * Identity Document Provider extension presentment on supported iOS versions, with the PIN or
   biometric check before the request is shown and again on Accept; the response carries only the documents and
@@ -2904,8 +3104,8 @@ Before release candidate approval, test:
 * A verifier redirect after a presentation: an `https` redirect opens in the browser; a credential-offer,
   OpenID4VP or RQES redirect opens nothing and starts no flow.
 * Malicious credential offer.
-* A second credential offer while an offer is on screen: the wallet returns to the dashboard and opens
-  the new offer; the first is not issued.
+* A second credential offer while the first issuer sign-in is pending. The wallet closes the first browser
+  and opens the second offer. Complete the second issuance.
 * A credential offer whose transaction code has no length, a length outside 4 to 6, or text input: refused.
 * App update from previous production version.
 

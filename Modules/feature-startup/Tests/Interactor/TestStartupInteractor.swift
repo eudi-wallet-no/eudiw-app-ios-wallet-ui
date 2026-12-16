@@ -68,9 +68,11 @@ final class TestStartupInteractor: EudiTest {
     stubHasStoredDocuments(false)
     stubHasPin(with: false)
     stubRunAtLeastOnce()
+
     // When
     let state = await interactor.initialize(with: .zero)
     let route = try XCTUnwrap(successRoute(from: state))
+
     // Then
     switch route {
     case .featureCommonModule(let module):
@@ -94,9 +96,11 @@ final class TestStartupInteractor: EudiTest {
     stubHasStoredDocuments(true)
     stubHasPin(with: true)
     stubRunAtLeastOnce()
+
     // When
     let state = await interactor.initialize(with: .zero)
     let route = try XCTUnwrap(successRoute(from: state))
+
     // Then
     switch route {
     case .featureCommonModule(let module):
@@ -120,9 +124,11 @@ final class TestStartupInteractor: EudiTest {
     stubHasStoredDocuments(false)
     stubHasPin(with: true)
     stubRunAtLeastOnce()
+
     // When
     let state = await interactor.initialize(with: .zero)
     let route = try XCTUnwrap(successRoute(from: state))
+
     // Then
     switch route {
     case .featureCommonModule(let module):
@@ -146,9 +152,11 @@ final class TestStartupInteractor: EudiTest {
     stubHasStoredDocuments(false)
     stubHasPin(with: false)
     stubRunAtLeastOnce(false)
+
     // When
     let state = await interactor.initialize(with: .zero)
     let route = try XCTUnwrap(successRoute(from: state))
+
     // Then
     switch route {
     case .featureCommonModule(let module):
@@ -166,10 +174,45 @@ final class TestStartupInteractor: EudiTest {
     verifyFirstBootStorageManipulation(count: 1)
   }
 
+  // The EU Trust Mark welcome screen is not shown in the Norwegian demo wallet.
   func testInitialize_WhenTrustMarkIntroductionIsNotCompletedAndPinIsNotSet_ThenSkipTrustMarkAndReturnQuickPinAppRoute() async throws {
     // Given
-    let expectedConfig = QuickPinUiConfig(flow: .setWithActivation)
-    stubFetchDocuments(with: [])
+    stubHasStoredDocuments(false)
+    stubHasPin(with: false)
+    stubRunAtLeastOnce()
+    stubTrustMarkIntroductionCompleted(false)
+    // When
+    let state = await interactor.initialize(with: .zero)
+    let route = try XCTUnwrap(successRoute(from: state))
+    // Then
+    XCTAssertNil(trustMarkConfig(from: route))
+    guard case .featureCommonModule(let module) = route, case .quickPin(let config) = module else {
+      return XCTFail("Wrong route \(route)")
+    }
+    XCTAssertEqual(config as? QuickPinUiConfig, QuickPinUiConfig(flow: .setWithActivation))
+    verifyFirstBootStorageManipulation(count: 0)
+  }
+
+  func testInitialize_WhenTrustMarkIntroductionIsNotCompletedAndPinIsSet_ThenSkipTrustMarkAndReturnBiometricsAppRoute() async throws {
+    // Given
+    stubHasStoredDocuments(true)
+    stubHasPin(with: true)
+    stubRunAtLeastOnce()
+    stubTrustMarkIntroductionCompleted(false)
+    // When
+    let state = await interactor.initialize(with: .zero)
+    let route = try XCTUnwrap(successRoute(from: state))
+    // Then
+    XCTAssertNil(trustMarkConfig(from: route))
+    guard case .featureCommonModule(let module) = route, case .biometry(let config) = module else {
+      return XCTFail("Wrong route \(route)")
+    }
+    XCTAssertEqual(config as? UIConfig.Biometry, biometryConfig(with: true))
+  }
+
+  func testInitialize_WhenTrustMarkIntroductionIsNotCompletedAndIsFirstBoot_ThenClearDocumentStorageAndSkipTrustMark() async throws {
+    // Given
+    stubHasStoredDocuments(false)
     stubHasPin(with: false)
     stubRunAtLeastOnce(false)
     stubTrustMarkIntroductionCompleted(false)
@@ -178,42 +221,131 @@ final class TestStartupInteractor: EudiTest {
     let route = try XCTUnwrap(successRoute(from: state))
     // Then
     XCTAssertNil(trustMarkConfig(from: route))
-    switch route {
-    case .featureCommonModule(let module):
-      if case .quickPin(let config) = module {
-        let receivedConfig = try XCTUnwrap(config as? QuickPinUiConfig)
-        XCTAssertEqual(receivedConfig, expectedConfig)
-      } else {
-        XCTFail("Wrong route \(route)")
-      }
-    default:
-      XCTFail("Wrong route \(route)")
-    }
     verifyFirstBootStorageManipulation(count: 1)
   }
 
-  func testInitialize_WhenTrustMarkIntroductionIsNotCompletedAndPinIsSet_ThenSkipTrustMarkAndReturnBiometricsAppRoute() async throws {
+  func testInitialize_WhenPinIsNotSetAndHasDocuments_ThenFailsWithPinNotFound() async {
     // Given
-    let expectedConfig = biometryConfig(with: true)
-    stubFetchDocuments(with: [Constants.createEuPidModel()])
-    stubHasPin(with: true)
+    stubHasStoredDocuments(true)
+    stubHasPin(with: false)
+    stubRunAtLeastOnce()
+
+    // When
+    let state = await interactor.initialize(with: .zero)
+
+    // Then
+    XCTAssertEqual(failureError(from: state) as? AuthenticationError, .pinNotFound)
+  }
+
+  func testInitialize_WhenPinRecordCannotBeRead_ThenFailsWithTheReadError() async {
+    // Given
+    stubHasStoredDocuments(false)
+    stub(quickPinInteractor) { mock in
+      when(mock.hasPin()).thenThrow(KeyChainError.readFailed(status: errSecInteractionNotAllowed))
+    }
+    stubRunAtLeastOnce()
+
+    // When
+    let state = await interactor.initialize(with: .zero)
+
+    // Then
+    XCTAssertEqual(failureError(from: state) as? KeyChainError, .readFailed(status: errSecInteractionNotAllowed))
+  }
+
+  func testInitialize_WhenPinIsNotSetAndDocumentsCannotBeChecked_ThenFailsWithTheCheckError() async {
+    // Given
+    stubDocumentsCheckFailure()
+    stubHasPin(with: false)
+    stubRunAtLeastOnce()
+
+    // When
+    let state = await interactor.initialize(with: .zero)
+
+    // Then
+    XCTAssertEqual(failureError(from: state) as? KeyChainError, Self.documentsCheckError)
+  }
+
+  func testInitialize_WhenFirstBootWipeFailsAndDocumentsRemain_ThenFailsAndWipesAgainNextTime() async {
+    // Given
+    stubHasStoredDocuments(true)
+    stubHasPin(with: false)
+    stubRunAtLeastOnce(false)
+    stubKeyChainClear(success: false)
+
+    // When
+    let state = await interactor.initialize(with: .zero)
+
+    // Then
+    XCTAssertEqual(failureError(from: state) as? AuthenticationError, .pinNotFound)
+    verify(prefsController, never()).setValue(any(), forKey: Prefs.Key.runAtLeastOnce)
+  }
+
+  func testInitialize_WhenTrustMarkIntroductionIsNotCompletedAndPinCannotBeRead_ThenFailsWithoutTrustMark() async {
+    // Given
+    stubHasStoredDocuments(false)
+    stub(quickPinInteractor) { mock in
+      when(mock.hasPin()).thenThrow(KeyChainError.readFailed(status: errSecInteractionNotAllowed))
+    }
     stubRunAtLeastOnce()
     stubTrustMarkIntroductionCompleted(false)
+
     // When
-    let route = await interactor.initialize(with: .zero)
+    let state = await interactor.initialize(with: .zero)
+
     // Then
-    XCTAssertNil(trustMarkConfig(from: route))
-    switch route {
-    case .featureCommonModule(let module):
-      if case .biometry(let config) = module {
-        let receivedConfig = try XCTUnwrap(config as? UIConfig.Biometry)
-        XCTAssertEqual(receivedConfig, expectedConfig)
-      } else {
-        XCTFail("Wrong route \(route)")
-      }
-    default:
-      XCTFail("Wrong route \(route)")
+    XCTAssertEqual(failureError(from: state) as? KeyChainError, .readFailed(status: errSecInteractionNotAllowed))
+  }
+
+  func testInitialize_WhenPinIsSetAndDocumentsCannotBeChecked_ThenReturnBiometricsAppRoute() async throws {
+    // Given
+    stubDocumentsCheckFailure()
+    stubHasPin(with: true)
+    stubRunAtLeastOnce()
+
+    // When
+    let state = await interactor.initialize(with: .zero)
+
+    // Then
+    let route = try XCTUnwrap(successRoute(from: state))
+    guard case .featureCommonModule(let module) = route, case .biometry(let config) = module else {
+      return XCTFail("Wrong route \(route)")
     }
+    XCTAssertEqual(config as? UIConfig.Biometry, biometryConfig(with: false))
+  }
+
+  func testInitialize_WhenFirstBootWipesTheDocuments_ThenChecksForDocumentsAfterTheWipe() async throws {
+    // Given
+    let storage = RecordingWipe()
+    stubHasPin(with: false)
+    stubRunAtLeastOnce(false)
+    stub(walletKitController) { mock in
+      when(mock.clearAllDocuments()).then { storage.wipe() }
+      when(mock.hasStoredDocuments()).then { storage.hasDocuments }
+    }
+
+    // When
+    let state = await interactor.initialize(with: .zero)
+
+    // Then
+    let route = try XCTUnwrap(successRoute(from: state))
+    guard case .featureCommonModule(let module) = route, case .quickPin = module else {
+      return XCTFail("Wrong route \(route)")
+    }
+  }
+
+  func testInitialize_WhenPinIsSetAndHasDocuments_ThenLoadsNoDocumentBeforeLogin() async {
+    // Given
+    stubHasStoredDocuments(true)
+    stubHasPin(with: true)
+    stubRunAtLeastOnce()
+
+    // When
+    _ = await interactor.initialize(with: .zero)
+
+    // Then
+    verify(walletKitController).hasStoredDocuments()
+    verify(walletKitController, never()).loadDocuments()
+    verify(walletKitController, never()).fetchAllDocuments()
   }
 }
 

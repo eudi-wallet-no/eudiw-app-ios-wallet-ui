@@ -14,29 +14,122 @@
  * governing permissions and limitations under the Licence.
  */
 import XCTest
+import logic_business
 @testable import logic_core
 @testable import logic_test
 
 final class TestProximitySessionCoordinatorError: EudiTest {
 
-  func testUiError_WhenTheReaderAuthenticationIsRefused_ThenTheStateSaysThePresentationIsBlocked() {
+  func testStatusError_WhenTheReaderAuthenticationIsRefused_ThenTheStateSaysThePresentationIsBlocked() {
+    // Given
     let session = PresentationSession.stoppableFixture(onStop: nil)
     let coordinator = ProximitySessionCoordinatorImpl(session: session)
 
+    // When
     session.uiError = WalletError(description: "Reader auth signature validation failed", code: .notSecuredRequest)
+    session.status = .error
 
+    // Then
     guard case .error(let error) = coordinator.sendableCurrentValueSubject.getValue() else {
       return XCTFail("Expected an error state")
     }
     XCTAssertEqual(error.localizedDescription, WalletCoreError.presentationBlocked.localizedDescription)
   }
 
-  func testUiError_WhenAnotherErrorIsReported_ThenTheStateIsLeftAlone() {
+  func testReceiveRequest_WhenWalletKitRefusesTheRequestAsNotSecured_ThenTheStateSaysThePresentationIsBlocked() async {
+    // Given
+    let session = PresentationSession.refusingFixture(
+      requestError: WalletError(description: "Reader authentication failed", code: .notSecuredRequest)
+    )
+    let coordinator = ProximitySessionCoordinatorImpl(session: session)
+
+    // When
+    _ = await session.receiveRequest()
+
+    // Then
+    guard case .error(let error) = coordinator.sendableCurrentValueSubject.getValue() else {
+      return XCTFail("Expected an error state")
+    }
+    XCTAssertEqual(error.localizedDescription, WalletCoreError.presentationBlocked.localizedDescription)
+  }
+
+  func testStatusError_WhenAnotherErrorIsReported_ThenTheStateCarriesWalletKitsText() {
+    // Given
     let session = PresentationSession.stoppableFixture(onStop: nil)
     let coordinator = ProximitySessionCoordinatorImpl(session: session)
 
+    // When
     session.uiError = WalletError(description: "Other", code: .internalError)
+    session.status = .error
 
-    XCTAssertEqual(coordinator.sendableCurrentValueSubject.getValue(), .loading)
+    // Then
+    guard case .error(let error) = coordinator.sendableCurrentValueSubject.getValue() else {
+      return XCTFail("Expected an error state")
+    }
+    XCTAssertEqual(error.localizedDescription, RuntimeError.customError("Other").localizedDescription)
+  }
+
+  func testUiError_WhenSetWithoutAnErrorStatus_ThenTheStateIsLeftAlone() {
+    // Given
+    let session = PresentationSession.stoppableFixture(onStop: nil)
+    let coordinator = ProximitySessionCoordinatorImpl(session: session)
+
+    // When
+    session.uiError = WalletError(description: "Reader auth signature validation failed", code: .notSecuredRequest)
+
+    let state = coordinator.sendableCurrentValueSubject.getValue()
+
+    // Then
+    XCTAssertEqual(state, .loading)
+  }
+
+  func testSendResponse_WhenTheSendThrowsBeforeSuccess_ThenClassifiesTheFailure() async {
+    // Given
+    let expectedError = RuntimeError.customError("Send failed")
+    let coordinator = ProximitySessionCoordinatorImpl(session: .answeringFixture { _ in throw expectedError })
+
+    // When
+    do {
+      try await coordinator.sendResponse(response: RequestItemsWrapper())
+      XCTFail("Expected a send failure")
+    } catch {
+      // Then
+      guard case PresentationSessionError.proximitySendFailed(let underlyingError) = error else {
+        return XCTFail("Expected the Bluetooth send failure")
+      }
+      XCTAssertEqual(underlyingError.localizedDescription, expectedError.localizedDescription)
+    }
+  }
+
+  func testSendResponse_WhenWalletKitReportsSuccessAndThenThrows_ThenKeepsTheLocalError() async {
+    // Given
+    let expectedError = RuntimeError.customError("Local storage failed")
+    let coordinator = ProximitySessionCoordinatorImpl(
+      session: .answeringFixture(reportsResponseSent: true) { _ in throw expectedError }
+    )
+
+    // When
+    do {
+      try await coordinator.sendResponse(response: RequestItemsWrapper())
+      XCTFail("Expected the original error")
+    } catch {
+      // Then
+      XCTAssertTrue(error is RuntimeError)
+      XCTAssertEqual(error.localizedDescription, expectedError.localizedDescription)
+    }
+  }
+
+  func testSendResponse_WhenTheAttemptIsCancelled_ThenKeepsTheCancellationError() async {
+    // Given
+    let coordinator = ProximitySessionCoordinatorImpl(session: .answeringFixture { _ in throw CancellationError() })
+
+    // When
+    do {
+      try await coordinator.sendResponse(response: RequestItemsWrapper())
+      XCTFail("Expected cancellation")
+    } catch {
+      // Then
+      XCTAssertTrue(error is CancellationError)
+    }
   }
 }

@@ -33,19 +33,25 @@ final class TestWalletKitControllerOffer: EudiTest {
   }
 
   func testResolveOfferUrlDocTypes_WhenTheFetchedOfferNamesAnotherIssuer_ThenRefusesItWithoutContactingThatIssuer() async {
+    // Given
     RecordingURLProtocol.serve(offer(issuer: "https://attacker.example"), at: offerAddress)
 
+    // When
     let error = await resolutionError(offerUri: byReference(offerAddress.absoluteString), controller: makeController())
 
+    // Then
     XCTAssertEqual(error as? WalletCoreError, .issuerNotConfigured)
     XCTAssertEqual(RecordingURLProtocol.requested, [offerAddress])
   }
 
   func testResolveOfferUrlDocTypes_WhenTheFetchedOfferNamesAConfiguredIssuer_ThenWalletKitGetsItWithoutFetchingItAgain() async {
+    // Given
     RecordingURLProtocol.serve(offer(issuer: issuer), at: offerAddress)
 
+    // When
     let error = await resolutionError(offerUri: byReference(offerAddress.absoluteString), controller: makeController())
 
+    // Then
     XCTAssertNotEqual(error as? WalletCoreError, .issuerNotConfigured)
     let requested = RecordingURLProtocol.requested
     XCTAssertEqual(requested.filter { $0 == offerAddress }.count, 1)
@@ -54,34 +60,42 @@ final class TestWalletKitControllerOffer: EudiTest {
   }
 
   func testResolveOfferUrlDocTypes_WhenTheOfferAddressIsNotOnAConfiguredIssuersOrigin_ThenNothingIsFetched() async {
+    // When
     let error = await resolutionError(
       offerUri: byReference("https://attacker.example/offers/1"),
       controller: makeController()
     )
 
+    // Then
     XCTAssertEqual(error as? WalletCoreError, .issuerNotConfigured)
     XCTAssertTrue(RecordingURLProtocol.requested.isEmpty)
   }
 
   func testResolveOfferUrlDocTypes_WhenTheOfferCannotBeFetched_ThenFailsAsWalletKitDoes() async {
+    // When
     let error = await resolutionError(offerUri: byReference(offerAddress.absoluteString), controller: makeController())
 
+    // Then
     XCTAssertEqual((error as? WalletError)?.code, .offerResolutionFailed)
     XCTAssertEqual(RecordingURLProtocol.requested, [offerAddress])
   }
 
   func testIssueDocumentsByOfferUrl_WhenTheOfferWasResolved_ThenItIsNotFetchedAgain() async {
+    // Given
     RecordingURLProtocol.serve(offer(issuer: issuer), at: offerAddress)
     let controller = makeController()
     let offerUri = byReference(offerAddress.absoluteString)
     _ = await resolutionError(offerUri: offerUri, controller: controller)
 
+    // When
     _ = try? await controller.issueDocumentsByOfferUrl(offerUri: offerUri, docTypes: [], txCodeValue: nil)
 
+    // Then
     XCTAssertEqual(RecordingURLProtocol.requested.filter { $0 == offerAddress }.count, 1)
   }
 
   func testIssueDocumentsByOfferUrl_WhenAnotherOfferWasResolvedSince_ThenTheFirstIsNotFetchedAgain() async {
+    // Given
     let otherAddress = URL(string: "https://issuer.example/offers/2")!
     RecordingURLProtocol.serve(offer(issuer: issuer), at: offerAddress)
     RecordingURLProtocol.serve(offer(issuer: issuer), at: otherAddress)
@@ -90,29 +104,38 @@ final class TestWalletKitControllerOffer: EudiTest {
     _ = await resolutionError(offerUri: offerUri, controller: controller)
     _ = await resolutionError(offerUri: byReference(otherAddress.absoluteString), controller: controller)
 
+    // When
     _ = try? await controller.issueDocumentsByOfferUrl(offerUri: offerUri, docTypes: [], txCodeValue: nil)
 
+    // Then
     XCTAssertEqual(RecordingURLProtocol.requested.filter { $0 == offerAddress }.count, 1)
   }
 
   func testResolveOfferUrlDocTypes_WhenTheFetchedOfferCannotBeRead_ThenFailsAsWalletKitDoes() async {
+    // Given
     RecordingURLProtocol.serve("<html></html>", at: offerAddress)
 
+    // When
     let error = await resolutionError(offerUri: byReference(offerAddress.absoluteString), controller: makeController())
 
+    // Then
     XCTAssertEqual((error as? WalletError)?.code, .offerResolutionFailed)
     XCTAssertEqual(RecordingURLProtocol.requested, [offerAddress])
   }
 
   func testIssueDocumentsByOfferUrl_WhenAnUnresolvedOfferNamesAnotherIssuer_ThenRefusesIt() async {
+    // Given
     RecordingURLProtocol.serve(offer(issuer: "https://attacker.example"), at: offerAddress)
 
+    // When
     do {
       _ = try await makeController().issueDocumentsByOfferUrl(
         offerUri: byReference(offerAddress.absoluteString),
         docTypes: [],
         txCodeValue: nil
       )
+
+      // Then
       XCTFail("Expected the offer to be refused")
     } catch {
       XCTAssertEqual(error as? WalletCoreError, .issuerNotConfigured)
@@ -141,9 +164,23 @@ private extension TestWalletKitControllerOffer {
     }
   }
 
-  /// The controller with a real WalletKit, configured for `issuer` alone, whose requests all go through
-  /// `RecordingURLProtocol`.
   func makeController() -> WalletKitControllerImpl {
+    Self.makeController(
+      issuer: issuer,
+      deferredIssuanceStorageController: StubStorageController<DeferredIssuance>()
+    )
+  }
+}
+
+extension TestWalletKitControllerOffer {
+
+  /// The controller with a real WalletKit, configured for `issuer` alone, whose requests all go through
+  /// `RecordingURLProtocol`. Other tests of the controller build it here too, so this extension is not private.
+  /// Clearing or deleting documents updates the Digital Credential API registrations; none are offered here.
+  static func makeController(
+    issuer: String,
+    deferredIssuanceStorageController: any DeferredIssuanceStorageController
+  ) -> WalletKitControllerImpl {
     let walletKitConfig = MockWalletKitConfig()
     stub(walletKitConfig) { mock in
       when(mock.logFileName.get).thenReturn(nil)
@@ -157,6 +194,7 @@ private extension TestWalletKitControllerOffer {
         ["issuer": VciConfig(config: OpenId4VciConfiguration(credentialIssuerURL: issuer), order: 1)]
       )
       when(mock.transactionLogger.get).thenReturn(StubTransactionLogger())
+      when(mock.deferredIssuanceConfig.get).thenReturn(.stub)
       when(mock.trustMarkSource.get).thenReturn(
         .static(
           information: TrustMarkInformation(
@@ -173,6 +211,14 @@ private extension TestWalletKitControllerOffer {
         KeyChainConfig(documentStorageServiceName: "offer-tests", keychainAccessGroup: "offer-tests")
       )
     }
+    let prefsController = MockPrefsController()
+    stub(prefsController) { mock in
+      when(mock.getBool(forKey: any())).thenReturn(false)
+    }
+    let documentRegistrationManager = MockDocumentRegistrationManager()
+    stub(documentRegistrationManager) { mock in
+      when(mock.reconcile(desired: any())).thenDoNothing()
+    }
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [RecordingURLProtocol.self]
 
@@ -186,13 +232,17 @@ private extension TestWalletKitControllerOffer {
       revokedDocumentStorageController: StubStorageController<RevokedDocument>(),
       failedReIssuedDocStorageController: StubStorageController<FailedReIssuedDocument>(),
       statusRefreshFailureStorageController: StubStorageController<StatusRefreshFailure>(),
+      deferredIssuanceStorageController: deferredIssuanceStorageController,
       storageEraseController: StubStorageEraseController(),
       networkSessionProvider: StubNetworkSessionProvider(urlSession: URLSession(configuration: configuration)),
-      documentRegistrationManager: MockDocumentRegistrationManager(),
-      prefsController: MockPrefsController(),
+      documentRegistrationManager: documentRegistrationManager,
+      prefsController: prefsController,
       registrationCheckProvider: MockRegistrationCheckProvider()
     )
   }
+}
+
+private extension TestWalletKitControllerOffer {
 
   /// Answers every request of a session it is installed in with the body `serve(_:at:)` set for its address, or
   /// with 404, and records the addresses asked for.
@@ -289,6 +339,7 @@ extension TestWalletKitControllerOffer.StubStorageController: BookmarkStorageCon
 extension TestWalletKitControllerOffer.StubStorageController: RevokedDocumentStorageController where Value == RevokedDocument {}
 extension TestWalletKitControllerOffer.StubStorageController: FailedReIssuedDocStorageController where Value == FailedReIssuedDocument {}
 extension TestWalletKitControllerOffer.StubStorageController: StatusRefreshFailureStorageController where Value == StatusRefreshFailure {}
+extension TestWalletKitControllerOffer.StubStorageController: DeferredIssuanceStorageController where Value == DeferredIssuance {}
 
 extension TestWalletKitControllerOffer.StubStorageController: TransactionLogStorageController where Value == TransactionLog {
 

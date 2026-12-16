@@ -2017,23 +2017,13 @@ public class MockDocumentTabInteractor: DocumentTabInteractor, Cuckoo.ProtocolMo
     }
 
 
-    public func fetchDocuments(failedDocuments p0: [String], shouldRefreshCounters p1: Bool) async -> DocumentsPartialState {
+    public func fetchDocuments(shouldRefreshCounters p0: Bool) async -> DocumentsPartialState {
         return await cuckoo_manager.call(
-            "fetchDocuments(failedDocuments p0: [String], shouldRefreshCounters p1: Bool) async -> DocumentsPartialState",
-            parameters: (p0, p1),
-            escapingParameters: (p0, p1),
+            "fetchDocuments(shouldRefreshCounters p0: Bool) async -> DocumentsPartialState",
+            parameters: (p0),
+            escapingParameters: (p0),
             superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
-            defaultCall: await __defaultImplStub!.fetchDocuments(failedDocuments: p0, shouldRefreshCounters: p1)
-        )
-    }
-
-    public func hasDeferredDocuments() async -> Bool {
-        return await cuckoo_manager.call(
-            "hasDeferredDocuments() async -> Bool",
-            parameters: (),
-            escapingParameters: (),
-            superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
-            defaultCall: await __defaultImplStub!.hasDeferredDocuments()
+            defaultCall: await __defaultImplStub!.fetchDocuments(shouldRefreshCounters: p0)
         )
     }
 
@@ -2047,13 +2037,13 @@ public class MockDocumentTabInteractor: DocumentTabInteractor, Cuckoo.ProtocolMo
         )
     }
 
-    public func requestDeferredIssuance() async -> DeferredPartialState {
+    public func markIssuedDocumentsSeen(_ p0: Set<String>) async -> Set<String> {
         return await cuckoo_manager.call(
-            "requestDeferredIssuance() async -> DeferredPartialState",
-            parameters: (),
-            escapingParameters: (),
+            "markIssuedDocumentsSeen(_ p0: Set<String>) async -> Set<String>",
+            parameters: (p0),
+            escapingParameters: (p0),
             superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
-            defaultCall: await __defaultImplStub!.requestDeferredIssuance()
+            defaultCall: await __defaultImplStub!.markIssuedDocumentsSeen(p0)
         )
     }
 
@@ -2154,18 +2144,10 @@ public class MockDocumentTabInteractor: DocumentTabInteractor, Cuckoo.ProtocolMo
             self.cuckoo_manager = manager
         }
         
-        func fetchDocuments<M1: Cuckoo.Matchable, M2: Cuckoo.Matchable>(failedDocuments p0: M1, shouldRefreshCounters p1: M2) -> Cuckoo.ProtocolStubFunction<([String], Bool), DocumentsPartialState> where M1.MatchedType == [String], M2.MatchedType == Bool {
-            let matchers: [Cuckoo.ParameterMatcher<([String], Bool)>] = [wrap(matchable: p0) { $0.0 }, wrap(matchable: p1) { $0.1 }]
+        func fetchDocuments<M1: Cuckoo.Matchable>(shouldRefreshCounters p0: M1) -> Cuckoo.ProtocolStubFunction<(Bool), DocumentsPartialState> where M1.MatchedType == Bool {
+            let matchers: [Cuckoo.ParameterMatcher<(Bool)>] = [wrap(matchable: p0) { $0 }]
             return .init(stub: cuckoo_manager.createStub(for: MockDocumentTabInteractor.self,
-                method: "fetchDocuments(failedDocuments p0: [String], shouldRefreshCounters p1: Bool) async -> DocumentsPartialState",
-                parameterMatchers: matchers
-            ))
-        }
-        
-        func hasDeferredDocuments() -> Cuckoo.ProtocolStubFunction<(), Bool> {
-            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
-            return .init(stub: cuckoo_manager.createStub(for: MockDocumentTabInteractor.self,
-                method: "hasDeferredDocuments() async -> Bool",
+                method: "fetchDocuments(shouldRefreshCounters p0: Bool) async -> DocumentsPartialState",
                 parameterMatchers: matchers
             ))
         }
@@ -2178,10 +2160,10 @@ public class MockDocumentTabInteractor: DocumentTabInteractor, Cuckoo.ProtocolMo
             ))
         }
         
-        func requestDeferredIssuance() -> Cuckoo.ProtocolStubFunction<(), DeferredPartialState> {
-            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+        func markIssuedDocumentsSeen<M1: Cuckoo.Matchable>(_ p0: M1) -> Cuckoo.ProtocolStubFunction<(Set<String>), Set<String>> where M1.MatchedType == Set<String> {
+            let matchers: [Cuckoo.ParameterMatcher<(Set<String>)>] = [wrap(matchable: p0) { $0 }]
             return .init(stub: cuckoo_manager.createStub(for: MockDocumentTabInteractor.self,
-                method: "requestDeferredIssuance() async -> DeferredPartialState",
+                method: "markIssuedDocumentsSeen(_ p0: Set<String>) async -> Set<String>",
                 parameterMatchers: matchers
             ))
         }
@@ -2272,22 +2254,10 @@ public class MockDocumentTabInteractor: DocumentTabInteractor, Cuckoo.ProtocolMo
         
         
         @discardableResult
-        func fetchDocuments<M1: Cuckoo.Matchable, M2: Cuckoo.Matchable>(failedDocuments p0: M1, shouldRefreshCounters p1: M2) -> Cuckoo.__DoNotUse<([String], Bool), DocumentsPartialState> where M1.MatchedType == [String], M2.MatchedType == Bool {
-            let matchers: [Cuckoo.ParameterMatcher<([String], Bool)>] = [wrap(matchable: p0) { $0.0 }, wrap(matchable: p1) { $0.1 }]
+        func fetchDocuments<M1: Cuckoo.Matchable>(shouldRefreshCounters p0: M1) -> Cuckoo.__DoNotUse<(Bool), DocumentsPartialState> where M1.MatchedType == Bool {
+            let matchers: [Cuckoo.ParameterMatcher<(Bool)>] = [wrap(matchable: p0) { $0 }]
             return cuckoo_manager.verify(
-                "fetchDocuments(failedDocuments p0: [String], shouldRefreshCounters p1: Bool) async -> DocumentsPartialState",
-                callMatcher: callMatcher,
-                parameterMatchers: matchers,
-                sourceLocation: sourceLocation
-            )
-        }
-        
-        
-        @discardableResult
-        func hasDeferredDocuments() -> Cuckoo.__DoNotUse<(), Bool> {
-            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
-            return cuckoo_manager.verify(
-                "hasDeferredDocuments() async -> Bool",
+                "fetchDocuments(shouldRefreshCounters p0: Bool) async -> DocumentsPartialState",
                 callMatcher: callMatcher,
                 parameterMatchers: matchers,
                 sourceLocation: sourceLocation
@@ -2308,10 +2278,10 @@ public class MockDocumentTabInteractor: DocumentTabInteractor, Cuckoo.ProtocolMo
         
         
         @discardableResult
-        func requestDeferredIssuance() -> Cuckoo.__DoNotUse<(), DeferredPartialState> {
-            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+        func markIssuedDocumentsSeen<M1: Cuckoo.Matchable>(_ p0: M1) -> Cuckoo.__DoNotUse<(Set<String>), Set<String>> where M1.MatchedType == Set<String> {
+            let matchers: [Cuckoo.ParameterMatcher<(Set<String>)>] = [wrap(matchable: p0) { $0 }]
             return cuckoo_manager.verify(
-                "requestDeferredIssuance() async -> DeferredPartialState",
+                "markIssuedDocumentsSeen(_ p0: Set<String>) async -> Set<String>",
                 callMatcher: callMatcher,
                 parameterMatchers: matchers,
                 sourceLocation: sourceLocation
@@ -2432,20 +2402,16 @@ public class DocumentTabInteractorStub:DocumentTabInteractor, @unchecked Sendabl
 
 
     
-    public func fetchDocuments(failedDocuments p0: [String], shouldRefreshCounters p1: Bool) async -> DocumentsPartialState {
+    public func fetchDocuments(shouldRefreshCounters p0: Bool) async -> DocumentsPartialState {
         return DefaultValueRegistry.defaultValue(for: (DocumentsPartialState).self)
-    }
-    
-    public func hasDeferredDocuments() async -> Bool {
-        return DefaultValueRegistry.defaultValue(for: (Bool).self)
     }
     
     public func deleteDeferredDocument(with p0: String) async -> DeleteDeferredPartialState {
         return DefaultValueRegistry.defaultValue(for: (DeleteDeferredPartialState).self)
     }
     
-    public func requestDeferredIssuance() async -> DeferredPartialState {
-        return DefaultValueRegistry.defaultValue(for: (DeferredPartialState).self)
+    public func markIssuedDocumentsSeen(_ p0: Set<String>) async -> Set<String> {
+        return DefaultValueRegistry.defaultValue(for: (Set<String>).self)
     }
     
     public func onFilterChangeState() async -> AsyncStream<DocumentFiltersPartialState> {
@@ -10977,6 +10943,21 @@ import Cuckoo
 
 
 
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Config/DeferredIssuanceConfig.swift'
+
+import Cuckoo
+import Foundation
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
 // MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Config/DocumentIssuanceConfig.swift'
 
 import Cuckoo
@@ -11162,6 +11143,16 @@ class MockWalletKitConfig: WalletKitConfig, Cuckoo.ProtocolMock, @unchecked Send
         }
     }
 
+    var deferredIssuanceConfig: DeferredIssuanceConfig {
+        get {
+            return cuckoo_manager.getter(
+                "deferredIssuanceConfig",
+                superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
+                defaultCall: __defaultImplStub!.deferredIssuanceConfig
+            )
+        }
+    }
+
     var documentIssuanceConfig: DocumentIssuanceConfig {
         get {
             return cuckoo_manager.getter(
@@ -11238,6 +11229,10 @@ class MockWalletKitConfig: WalletKitConfig, Cuckoo.ProtocolMock, @unchecked Send
             return .init(manager: cuckoo_manager, name: "workerStopTimeoutSeconds")
         }
         
+        var deferredIssuanceConfig: Cuckoo.ProtocolToBeStubbedReadOnlyProperty<MockWalletKitConfig,DeferredIssuanceConfig> {
+            return .init(manager: cuckoo_manager, name: "deferredIssuanceConfig")
+        }
+        
         var documentIssuanceConfig: Cuckoo.ProtocolToBeStubbedReadOnlyProperty<MockWalletKitConfig,DocumentIssuanceConfig> {
             return .init(manager: cuckoo_manager, name: "documentIssuanceConfig")
         }
@@ -11304,6 +11299,10 @@ class MockWalletKitConfig: WalletKitConfig, Cuckoo.ProtocolMock, @unchecked Send
         
         var workerStopTimeoutSeconds: Cuckoo.VerifyReadOnlyProperty<TimeInterval> {
             return .init(manager: cuckoo_manager, name: "workerStopTimeoutSeconds", callMatcher: callMatcher, sourceLocation: sourceLocation)
+        }
+        
+        var deferredIssuanceConfig: Cuckoo.VerifyReadOnlyProperty<DeferredIssuanceConfig> {
+            return .init(manager: cuckoo_manager, name: "deferredIssuanceConfig", callMatcher: callMatcher, sourceLocation: sourceLocation)
         }
         
         var documentIssuanceConfig: Cuckoo.VerifyReadOnlyProperty<DocumentIssuanceConfig> {
@@ -11387,6 +11386,12 @@ class WalletKitConfigStub:WalletKitConfig, @unchecked Sendable {
     var workerStopTimeoutSeconds: TimeInterval {
         get {
             return DefaultValueRegistry.defaultValue(for: (TimeInterval).self)
+        }
+    }
+    
+    var deferredIssuanceConfig: DeferredIssuanceConfig {
+        get {
+            return DefaultValueRegistry.defaultValue(for: (DeferredIssuanceConfig).self)
         }
     }
     
@@ -12053,14 +12058,14 @@ return await cuckoo_manager.call(
         )
     }
 
-    public func getDocumentStatus(for p0: MdocDataModel18013.StatusList) async throws -> CredentialStatus {
+    public func getDocumentStatus(for p0: MdocDataModel18013.StatusList, docType p1: String) async throws -> CredentialStatus {
         return try await cuckoo_manager.callThrows(
-            "getDocumentStatus(for p0: MdocDataModel18013.StatusList) async throws -> CredentialStatus",
-            parameters: (p0),
-            escapingParameters: (p0),
+            "getDocumentStatus(for p0: MdocDataModel18013.StatusList, docType p1: String) async throws -> CredentialStatus",
+            parameters: (p0, p1),
+            escapingParameters: (p0, p1),
             errorType: Swift.Error.self,
             superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
-            defaultCall: await __defaultImplStub!.getDocumentStatus(for: p0)
+            defaultCall: await __defaultImplStub!.getDocumentStatus(for: p0, docType: p1)
         )
     }
 
@@ -12103,6 +12108,26 @@ return await cuckoo_manager.call(
             escapingParameters: (p0),
             superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
             defaultCall: await __defaultImplStub!.hasReIssuanceFailure(with: p0)
+        )
+    }
+
+    public func fetchFailedDeferredDocumentIds() async -> Set<String> {
+        return await cuckoo_manager.call(
+            "fetchFailedDeferredDocumentIds() async -> Set<String>",
+            parameters: (),
+            escapingParameters: (),
+            superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
+            defaultCall: await __defaultImplStub!.fetchFailedDeferredDocumentIds()
+        )
+    }
+
+    public func markIssuedDeferredDocumentsSeen(_ p0: Set<String>) async -> Set<String> {
+        return await cuckoo_manager.call(
+            "markIssuedDeferredDocumentsSeen(_ p0: Set<String>) async -> Set<String>",
+            parameters: (p0),
+            escapingParameters: (p0),
+            superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
+            defaultCall: await __defaultImplStub!.markIssuedDeferredDocumentsSeen(p0)
         )
     }
 
@@ -12581,10 +12606,10 @@ return await cuckoo_manager.call(
             ))
         }
         
-        func getDocumentStatus<M1: Cuckoo.Matchable>(for p0: M1) -> Cuckoo.ProtocolStubThrowingFunction<(MdocDataModel18013.StatusList), CredentialStatus,Swift.Error> where M1.MatchedType == MdocDataModel18013.StatusList {
-            let matchers: [Cuckoo.ParameterMatcher<(MdocDataModel18013.StatusList)>] = [wrap(matchable: p0) { $0 }]
+        func getDocumentStatus<M1: Cuckoo.Matchable, M2: Cuckoo.Matchable>(for p0: M1, docType p1: M2) -> Cuckoo.ProtocolStubThrowingFunction<(MdocDataModel18013.StatusList, String), CredentialStatus,Swift.Error> where M1.MatchedType == MdocDataModel18013.StatusList, M2.MatchedType == String {
+            let matchers: [Cuckoo.ParameterMatcher<(MdocDataModel18013.StatusList, String)>] = [wrap(matchable: p0) { $0.0 }, wrap(matchable: p1) { $0.1 }]
             return .init(stub: cuckoo_manager.createStub(for: MockWalletKitController.self,
-                method: "getDocumentStatus(for p0: MdocDataModel18013.StatusList) async throws -> CredentialStatus",
+                method: "getDocumentStatus(for p0: MdocDataModel18013.StatusList, docType p1: String) async throws -> CredentialStatus",
                 parameterMatchers: matchers
             ))
         }
@@ -12617,6 +12642,22 @@ return await cuckoo_manager.call(
             let matchers: [Cuckoo.ParameterMatcher<(String)>] = [wrap(matchable: p0) { $0 }]
             return .init(stub: cuckoo_manager.createStub(for: MockWalletKitController.self,
                 method: "hasReIssuanceFailure(with p0: String) async -> Bool",
+                parameterMatchers: matchers
+            ))
+        }
+        
+        func fetchFailedDeferredDocumentIds() -> Cuckoo.ProtocolStubFunction<(), Set<String>> {
+            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+            return .init(stub: cuckoo_manager.createStub(for: MockWalletKitController.self,
+                method: "fetchFailedDeferredDocumentIds() async -> Set<String>",
+                parameterMatchers: matchers
+            ))
+        }
+        
+        func markIssuedDeferredDocumentsSeen<M1: Cuckoo.Matchable>(_ p0: M1) -> Cuckoo.ProtocolStubFunction<(Set<String>), Set<String>> where M1.MatchedType == Set<String> {
+            let matchers: [Cuckoo.ParameterMatcher<(Set<String>)>] = [wrap(matchable: p0) { $0 }]
+            return .init(stub: cuckoo_manager.createStub(for: MockWalletKitController.self,
+                method: "markIssuedDeferredDocumentsSeen(_ p0: Set<String>) async -> Set<String>",
                 parameterMatchers: matchers
             ))
         }
@@ -13283,10 +13324,10 @@ return await cuckoo_manager.call(
         
         
         @discardableResult
-        func getDocumentStatus<M1: Cuckoo.Matchable>(for p0: M1) -> Cuckoo.__DoNotUse<(MdocDataModel18013.StatusList), CredentialStatus> where M1.MatchedType == MdocDataModel18013.StatusList {
-            let matchers: [Cuckoo.ParameterMatcher<(MdocDataModel18013.StatusList)>] = [wrap(matchable: p0) { $0 }]
+        func getDocumentStatus<M1: Cuckoo.Matchable, M2: Cuckoo.Matchable>(for p0: M1, docType p1: M2) -> Cuckoo.__DoNotUse<(MdocDataModel18013.StatusList, String), CredentialStatus> where M1.MatchedType == MdocDataModel18013.StatusList, M2.MatchedType == String {
+            let matchers: [Cuckoo.ParameterMatcher<(MdocDataModel18013.StatusList, String)>] = [wrap(matchable: p0) { $0.0 }, wrap(matchable: p1) { $0.1 }]
             return cuckoo_manager.verify(
-                "getDocumentStatus(for p0: MdocDataModel18013.StatusList) async throws -> CredentialStatus",
+                "getDocumentStatus(for p0: MdocDataModel18013.StatusList, docType p1: String) async throws -> CredentialStatus",
                 callMatcher: callMatcher,
                 parameterMatchers: matchers,
                 sourceLocation: sourceLocation
@@ -13335,6 +13376,30 @@ return await cuckoo_manager.call(
             let matchers: [Cuckoo.ParameterMatcher<(String)>] = [wrap(matchable: p0) { $0 }]
             return cuckoo_manager.verify(
                 "hasReIssuanceFailure(with p0: String) async -> Bool",
+                callMatcher: callMatcher,
+                parameterMatchers: matchers,
+                sourceLocation: sourceLocation
+            )
+        }
+        
+        
+        @discardableResult
+        func fetchFailedDeferredDocumentIds() -> Cuckoo.__DoNotUse<(), Set<String>> {
+            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+            return cuckoo_manager.verify(
+                "fetchFailedDeferredDocumentIds() async -> Set<String>",
+                callMatcher: callMatcher,
+                parameterMatchers: matchers,
+                sourceLocation: sourceLocation
+            )
+        }
+        
+        
+        @discardableResult
+        func markIssuedDeferredDocumentsSeen<M1: Cuckoo.Matchable>(_ p0: M1) -> Cuckoo.__DoNotUse<(Set<String>), Set<String>> where M1.MatchedType == Set<String> {
+            let matchers: [Cuckoo.ParameterMatcher<(Set<String>)>] = [wrap(matchable: p0) { $0 }]
+            return cuckoo_manager.verify(
+                "markIssuedDeferredDocumentsSeen(_ p0: Set<String>) async -> Set<String>",
                 callMatcher: callMatcher,
                 parameterMatchers: matchers,
                 sourceLocation: sourceLocation
@@ -13633,7 +13698,7 @@ public class WalletKitControllerStub:WalletKitController, @unchecked Sendable {
         return DefaultValueRegistry.defaultValue(for: (Bool).self)
     }
     
-    public func getDocumentStatus(for p0: MdocDataModel18013.StatusList) async throws -> CredentialStatus {
+    public func getDocumentStatus(for p0: MdocDataModel18013.StatusList, docType p1: String) async throws -> CredentialStatus {
         return DefaultValueRegistry.defaultValue(for: (CredentialStatus).self)
     }
     
@@ -13651,6 +13716,14 @@ public class WalletKitControllerStub:WalletKitController, @unchecked Sendable {
     
     public func hasReIssuanceFailure(with p0: String) async -> Bool {
         return DefaultValueRegistry.defaultValue(for: (Bool).self)
+    }
+    
+    public func fetchFailedDeferredDocumentIds() async -> Set<String> {
+        return DefaultValueRegistry.defaultValue(for: (Set<String>).self)
+    }
+    
+    public func markIssuedDeferredDocumentsSeen(_ p0: Set<String>) async -> Set<String> {
+        return DefaultValueRegistry.defaultValue(for: (Set<String>).self)
     }
     
     public func refreshUsageCounters() async throws {
@@ -13826,8 +13899,9 @@ import Foundation
 // MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Coordinator/ProximitySessionCoordinator.swift'
 
 import Cuckoo
-import logic_resources
 import UIKit
+import os
+import logic_resources
 @testable import logic_core
 @testable import logic_business
 @testable import logic_analytics
@@ -15199,6 +15273,50 @@ public class DocumentRegistrationManagerStub:DocumentRegistrationManager, @unche
 
 
 
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/DocumentRegistrationManager/DocumentRegistrationUpdate.swift'
+
+import Cuckoo
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Error/DeferredDocumentDeletedError.swift'
+
+import Cuckoo
+import Foundation
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Error/DeferredEntryStorageError.swift'
+
+import Cuckoo
+import Foundation
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
 // MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Error/RegistrationRefusedError.swift'
 
 import Cuckoo
@@ -15246,6 +15364,21 @@ import EudiWalletKit
 
 
 // MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Extension/BookmarkStorageController+Extensions.swift'
+
+import Cuckoo
+import logic_storage
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Extension/DeferredIssuanceStorageController+Extensions.swift'
 
 import Cuckoo
 import logic_storage
@@ -15354,6 +15487,21 @@ import enum OpenID4VCI.CredentialIssuerMetadataError
 
 
 
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Extension/Notification+Name.swift'
+
+import Cuckoo
+import Foundation
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
 // MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Extension/OfferedDocModel+Extensions.swift'
 
 import Cuckoo
@@ -15418,6 +15566,35 @@ import OpenID4VCI
 import Cuckoo
 import Foundation
 import EudiWalletKit
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Extension/PresentationCredentialQueries+Domain.swift'
+
+import Cuckoo
+import EudiWalletKit
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Extension/PresentationCredentialQueriesDomain+Extensions.swift'
+
+import Cuckoo
 @testable import logic_core
 @testable import logic_business
 @testable import logic_analytics
@@ -15621,6 +15798,7 @@ import Cuckoo
 // MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Extension/WalletKitController+Extensions.swift'
 
 import Cuckoo
+import logic_resources
 import SwiftUI
 @testable import logic_core
 @testable import logic_business
@@ -15637,6 +15815,40 @@ import SwiftUI
 
 import Cuckoo
 import Foundation
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Model/DeferredIssuanceSchedule.swift'
+
+import Cuckoo
+import Foundation
+import WalletStorage
+import logic_storage
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Model/DeferredRequestFailure.swift'
+
+import Cuckoo
+import Foundation
+import EudiWalletKit
+import enum OpenID4VCI.CredentialIssuanceError
 @testable import logic_core
 @testable import logic_business
 @testable import logic_analytics
@@ -15727,6 +15939,7 @@ import Cuckoo
 
 import Cuckoo
 import Foundation
+import MdocDataModel18013
 @testable import logic_core
 @testable import logic_business
 @testable import logic_analytics
@@ -15819,6 +16032,20 @@ import Foundation
 import Cuckoo
 import Foundation
 import OpenID4VCI
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Model/PresentationCredentialQueriesDomain.swift'
+
+import Cuckoo
 @testable import logic_core
 @testable import logic_business
 @testable import logic_analytics
@@ -16488,6 +16715,124 @@ public class WalletResetStatusProviderStub:WalletResetStatusProvider, @unchecked
 
 
 
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Provider/WalletSessionStatusProvider.swift'
+
+import Cuckoo
+import Foundation
+import os
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+public class MockWalletSessionStatusProvider: WalletSessionStatusProvider, Cuckoo.ProtocolMock, @unchecked Sendable {
+    public typealias MocksType = any WalletSessionStatusProvider
+    public typealias Stubbing = __StubbingProxy_WalletSessionStatusProvider
+    public typealias Verification = __VerificationProxy_WalletSessionStatusProvider
+
+    // Original typealiases
+
+    public let cuckoo_manager = Cuckoo.MockManager.preconfiguredManager ?? Cuckoo.MockManager(hasParent: false)
+
+    private var __defaultImplStub: (any WalletSessionStatusProvider)?
+
+    public func enableDefaultImplementation(_ stub: any WalletSessionStatusProvider) {
+        __defaultImplStub = stub
+        cuckoo_manager.enableDefaultStubImplementation()
+    }
+
+    public var isActive: Bool {
+        get {
+            return cuckoo_manager.getter(
+                "isActive",
+                superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
+                defaultCall: __defaultImplStub!.isActive
+            )
+        }
+    }
+
+
+    public func update(isUnlocked p0: Bool, isInForeground p1: Bool) {
+        return cuckoo_manager.call(
+            "update(isUnlocked p0: Bool, isInForeground p1: Bool)",
+            parameters: (p0, p1),
+            escapingParameters: (p0, p1),
+            superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
+            defaultCall: __defaultImplStub!.update(isUnlocked: p0, isInForeground: p1)
+        )
+    }
+
+    public struct __StubbingProxy_WalletSessionStatusProvider: Cuckoo.StubbingProxy {
+        private let cuckoo_manager: Cuckoo.MockManager
+    
+        public init(manager: Cuckoo.MockManager) {
+            self.cuckoo_manager = manager
+        }
+        
+        var isActive: Cuckoo.ProtocolToBeStubbedReadOnlyProperty<MockWalletSessionStatusProvider,Bool> {
+            return .init(manager: cuckoo_manager, name: "isActive")
+        }
+        
+        func update<M1: Cuckoo.Matchable, M2: Cuckoo.Matchable>(isUnlocked p0: M1, isInForeground p1: M2) -> Cuckoo.ProtocolStubNoReturnFunction<(Bool, Bool)> where M1.MatchedType == Bool, M2.MatchedType == Bool {
+            let matchers: [Cuckoo.ParameterMatcher<(Bool, Bool)>] = [wrap(matchable: p0) { $0.0 }, wrap(matchable: p1) { $0.1 }]
+            return .init(stub: cuckoo_manager.createStub(for: MockWalletSessionStatusProvider.self,
+                method: "update(isUnlocked p0: Bool, isInForeground p1: Bool)",
+                parameterMatchers: matchers
+            ))
+        }
+    }
+
+    public struct __VerificationProxy_WalletSessionStatusProvider: Cuckoo.VerificationProxy {
+        private let cuckoo_manager: Cuckoo.MockManager
+        private let callMatcher: Cuckoo.CallMatcher
+        private let sourceLocation: Cuckoo.SourceLocation
+    
+        public init(manager: Cuckoo.MockManager, callMatcher: Cuckoo.CallMatcher, sourceLocation: Cuckoo.SourceLocation) {
+            self.cuckoo_manager = manager
+            self.callMatcher = callMatcher
+            self.sourceLocation = sourceLocation
+        }
+        
+        var isActive: Cuckoo.VerifyReadOnlyProperty<Bool> {
+            return .init(manager: cuckoo_manager, name: "isActive", callMatcher: callMatcher, sourceLocation: sourceLocation)
+        }
+        
+        
+        @discardableResult
+        func update<M1: Cuckoo.Matchable, M2: Cuckoo.Matchable>(isUnlocked p0: M1, isInForeground p1: M2) -> Cuckoo.__DoNotUse<(Bool, Bool), Void> where M1.MatchedType == Bool, M2.MatchedType == Bool {
+            let matchers: [Cuckoo.ParameterMatcher<(Bool, Bool)>] = [wrap(matchable: p0) { $0.0 }, wrap(matchable: p1) { $0.1 }]
+            return cuckoo_manager.verify(
+                "update(isUnlocked p0: Bool, isInForeground p1: Bool)",
+                callMatcher: callMatcher,
+                parameterMatchers: matchers,
+                sourceLocation: sourceLocation
+            )
+        }
+    }
+}
+
+public class WalletSessionStatusProviderStub:WalletSessionStatusProvider, @unchecked Sendable {
+    
+    public var isActive: Bool {
+        get {
+            return DefaultValueRegistry.defaultValue(for: (Bool).self)
+        }
+    }
+
+
+    
+    public func update(isUnlocked p0: Bool, isInForeground p1: Bool) {
+        return DefaultValueRegistry.defaultValue(for: (Void).self)
+    }
+}
+
+
+
+
 // MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Storage/StoredDocumentPresence.swift'
 
 import Cuckoo
@@ -16501,6 +16846,169 @@ import Security
 @testable import logic_authentication
 @testable import feature_common
 @testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-core/Sources/Worker/DeferredIssuanceWorkManager.swift'
+
+import Cuckoo
+import Foundation
+import WalletStorage
+import logic_storage
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+class MockDeferredIssuanceWorkManager: DeferredIssuanceWorkManager, Cuckoo.ProtocolMock, @unchecked Sendable {
+    typealias MocksType = any DeferredIssuanceWorkManager
+    typealias Stubbing = __StubbingProxy_DeferredIssuanceWorkManager
+    typealias Verification = __VerificationProxy_DeferredIssuanceWorkManager
+
+    // Original typealiases
+
+    let cuckoo_manager = Cuckoo.MockManager.preconfiguredManager ?? Cuckoo.MockManager(hasParent: false)
+
+    private var __defaultImplStub: (any DeferredIssuanceWorkManager)?
+
+    func enableDefaultImplementation(_ stub: any DeferredIssuanceWorkManager) {
+        __defaultImplStub = stub
+        cuckoo_manager.enableDefaultStubImplementation()
+    }
+
+
+    func start() async {
+        return await cuckoo_manager.call(
+            "start() async",
+            parameters: (),
+            escapingParameters: (),
+            superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
+            defaultCall: await __defaultImplStub!.start()
+        )
+    }
+
+    func stop() async {
+        return await cuckoo_manager.call(
+            "stop() async",
+            parameters: (),
+            escapingParameters: (),
+            superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
+            defaultCall: await __defaultImplStub!.stop()
+        )
+    }
+
+    func wake() async {
+        return await cuckoo_manager.call(
+            "wake() async",
+            parameters: (),
+            escapingParameters: (),
+            superclassCall: Cuckoo.MockManager.crashOnProtocolSuperclassCall(),
+            defaultCall: await __defaultImplStub!.wake()
+        )
+    }
+
+    struct __StubbingProxy_DeferredIssuanceWorkManager: Cuckoo.StubbingProxy {
+        private let cuckoo_manager: Cuckoo.MockManager
+    
+        init(manager: Cuckoo.MockManager) {
+            self.cuckoo_manager = manager
+        }
+        
+        func start() -> Cuckoo.ProtocolStubNoReturnFunction<()> {
+            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+            return .init(stub: cuckoo_manager.createStub(for: MockDeferredIssuanceWorkManager.self,
+                method: "start() async",
+                parameterMatchers: matchers
+            ))
+        }
+        
+        func stop() -> Cuckoo.ProtocolStubNoReturnFunction<()> {
+            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+            return .init(stub: cuckoo_manager.createStub(for: MockDeferredIssuanceWorkManager.self,
+                method: "stop() async",
+                parameterMatchers: matchers
+            ))
+        }
+        
+        func wake() -> Cuckoo.ProtocolStubNoReturnFunction<()> {
+            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+            return .init(stub: cuckoo_manager.createStub(for: MockDeferredIssuanceWorkManager.self,
+                method: "wake() async",
+                parameterMatchers: matchers
+            ))
+        }
+    }
+
+    struct __VerificationProxy_DeferredIssuanceWorkManager: Cuckoo.VerificationProxy {
+        private let cuckoo_manager: Cuckoo.MockManager
+        private let callMatcher: Cuckoo.CallMatcher
+        private let sourceLocation: Cuckoo.SourceLocation
+    
+        init(manager: Cuckoo.MockManager, callMatcher: Cuckoo.CallMatcher, sourceLocation: Cuckoo.SourceLocation) {
+            self.cuckoo_manager = manager
+            self.callMatcher = callMatcher
+            self.sourceLocation = sourceLocation
+        }
+        
+        
+        @discardableResult
+        func start() -> Cuckoo.__DoNotUse<(), Void> {
+            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+            return cuckoo_manager.verify(
+                "start() async",
+                callMatcher: callMatcher,
+                parameterMatchers: matchers,
+                sourceLocation: sourceLocation
+            )
+        }
+        
+        
+        @discardableResult
+        func stop() -> Cuckoo.__DoNotUse<(), Void> {
+            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+            return cuckoo_manager.verify(
+                "stop() async",
+                callMatcher: callMatcher,
+                parameterMatchers: matchers,
+                sourceLocation: sourceLocation
+            )
+        }
+        
+        
+        @discardableResult
+        func wake() -> Cuckoo.__DoNotUse<(), Void> {
+            let matchers: [Cuckoo.ParameterMatcher<Void>] = []
+            return cuckoo_manager.verify(
+                "wake() async",
+                callMatcher: callMatcher,
+                parameterMatchers: matchers,
+                sourceLocation: sourceLocation
+            )
+        }
+    }
+}
+
+class DeferredIssuanceWorkManagerStub:DeferredIssuanceWorkManager, @unchecked Sendable {
+
+
+    
+    func start() async {
+        return DefaultValueRegistry.defaultValue(for: (Void).self)
+    }
+    
+    func stop() async {
+        return DefaultValueRegistry.defaultValue(for: (Void).self)
+    }
+    
+    func wake() async {
+        return DefaultValueRegistry.defaultValue(for: (Void).self)
+    }
+}
+
 
 
 
@@ -18217,6 +18725,21 @@ public class LocatorTypeStub:LocatorType, @unchecked Sendable {
 
 
 // MARK: - Mocks generated from file: '../Modules/logic-ui/Sources/DesignSystem/Component/Accessibility/CombineAccessibilityModifier.swift'
+
+import Cuckoo
+import SwiftUI
+@testable import logic_core
+@testable import logic_business
+@testable import logic_analytics
+@testable import logic_ui
+@testable import logic_api
+@testable import logic_authentication
+@testable import feature_common
+@testable import feature_dashboard
+
+
+
+// MARK: - Mocks generated from file: '../Modules/logic-ui/Sources/DesignSystem/Component/Accessibility/ContainAccessibilityModifier.swift'
 
 import Cuckoo
 import SwiftUI

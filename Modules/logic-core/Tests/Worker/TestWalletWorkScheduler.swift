@@ -22,11 +22,13 @@ final class TestWalletWorkScheduler: EudiTest {
 
   var revocationWorkManager: MockRevocationWorkManager!
   var reIssuanceWorkManager: MockReIssuanceWorkManager!
+  var deferredIssuanceWorkManager: MockDeferredIssuanceWorkManager!
   var scheduler: WalletWorkSchedulerImpl!
 
   override func setUp() {
     revocationWorkManager = MockRevocationWorkManager()
     reIssuanceWorkManager = MockReIssuanceWorkManager()
+    deferredIssuanceWorkManager = MockDeferredIssuanceWorkManager()
     stub(revocationWorkManager) { mock in
       when(mock.start()).thenDoNothing()
       when(mock.stop()).thenDoNothing()
@@ -35,9 +37,14 @@ final class TestWalletWorkScheduler: EudiTest {
       when(mock.start()).thenDoNothing()
       when(mock.stop()).thenDoNothing()
     }
+    stub(deferredIssuanceWorkManager) { mock in
+      when(mock.start()).thenDoNothing()
+      when(mock.stop()).thenDoNothing()
+    }
     scheduler = WalletWorkSchedulerImpl(
       revocationWorkManager: revocationWorkManager,
       reIssuanceWorkManager: reIssuanceWorkManager,
+      deferredIssuanceWorkManager: deferredIssuanceWorkManager,
       stopTimeout: 5,
       resetStatusProvider: WalletResetStatusProviderImpl()
     )
@@ -46,67 +53,105 @@ final class TestWalletWorkScheduler: EudiTest {
   override func tearDown() {
     revocationWorkManager = nil
     reIssuanceWorkManager = nil
+    deferredIssuanceWorkManager = nil
     scheduler = nil
   }
 
-  func testSchedule_WhenCalled_ThenStartsBothChecks() async {
+  func testSchedule_WhenCalled_ThenStartsTheChecksAndTheDeferredRequests() async {
+    // When
     await scheduler.schedule()
 
+    // Then
     verify(revocationWorkManager).start()
     verify(reIssuanceWorkManager).start()
+    verify(deferredIssuanceWorkManager).start()
   }
 
   func testSchedule_WhenAResetRuns_ThenStartsNothing() async {
+    // Given
     let resetStatusProvider = WalletResetStatusProviderImpl()
     resetStatusProvider.setResetting(true)
     let resettingScheduler = WalletWorkSchedulerImpl(
       revocationWorkManager: revocationWorkManager,
       reIssuanceWorkManager: reIssuanceWorkManager,
+      deferredIssuanceWorkManager: deferredIssuanceWorkManager,
       stopTimeout: 5,
       resetStatusProvider: resetStatusProvider
     )
 
+    // When
     await resettingScheduler.schedule()
 
+    // Then
     verify(revocationWorkManager, never()).start()
     verify(reIssuanceWorkManager, never()).start()
+    verify(deferredIssuanceWorkManager, never()).start()
   }
 
-  func testStop_WhenCalled_ThenStopsBothChecks() async {
+  func testStop_WhenCalled_ThenStopsTheChecksAndTheDeferredRequests() async {
+    // When
     let stopped = await scheduler.stop()
 
+    // Then
     XCTAssertTrue(stopped)
     verify(revocationWorkManager).stop()
     verify(reIssuanceWorkManager).stop()
+    verify(deferredIssuanceWorkManager).stop()
   }
 
-  func testStop_WhenACheckOutlastsTheTimeout_ThenReportsItStillRunning() async {
+  func testStop_WhenADeferredRequestOutlastsTheTimeout_ThenReportsItStillRunning() async {
+    // Given
     let gate = AsyncGate()
     let blockedScheduler = WalletWorkSchedulerImpl(
       revocationWorkManager: revocationWorkManager,
-      reIssuanceWorkManager: StubReIssuanceWorkManager(gate: gate),
+      reIssuanceWorkManager: reIssuanceWorkManager,
+      deferredIssuanceWorkManager: StubDeferredIssuanceWorkManager(gate: gate),
       stopTimeout: 0.2,
       resetStatusProvider: WalletResetStatusProviderImpl()
     )
 
+    // When
     let stopped = await blockedScheduler.stop()
     await gate.open()
 
+    // Then
+    XCTAssertFalse(stopped)
+  }
+
+  func testStop_WhenACheckOutlastsTheTimeout_ThenReportsItStillRunning() async {
+    // Given
+    let gate = AsyncGate()
+    let blockedScheduler = WalletWorkSchedulerImpl(
+      revocationWorkManager: revocationWorkManager,
+      reIssuanceWorkManager: StubReIssuanceWorkManager(gate: gate),
+      deferredIssuanceWorkManager: deferredIssuanceWorkManager,
+      stopTimeout: 0.2,
+      resetStatusProvider: WalletResetStatusProviderImpl()
+    )
+
+    // When
+    let stopped = await blockedScheduler.stop()
+    await gate.open()
+
+    // Then
     XCTAssertFalse(stopped)
   }
 
   func testScheduleRevocationCheck_WhenTheCheckIsStillRunning_ThenReturnsAndTheCheckFinishesLater() async {
+    // Given
     let gate = AsyncGate()
     let finished = expectation(description: "revocation check finished")
     let revocationWorkManager = RecordingRevocationWorkManager(gate: gate, finished: finished)
     let gatedScheduler = WalletWorkSchedulerImpl(
       revocationWorkManager: revocationWorkManager,
       reIssuanceWorkManager: reIssuanceWorkManager,
+      deferredIssuanceWorkManager: deferredIssuanceWorkManager,
       stopTimeout: 5,
       resetStatusProvider: WalletResetStatusProviderImpl()
     )
     let returned = expectation(description: "scheduling returned")
 
+    // When
     Task {
       await gatedScheduler.scheduleRevocationCheck(afterReIssueOf: "original")
       returned.fulfill()
@@ -114,22 +159,26 @@ final class TestWalletWorkScheduler: EudiTest {
     await fulfillment(of: [returned], timeout: 2)
     await gate.open()
 
+    // Then
     await fulfillment(of: [finished], timeout: 5)
     let checkedIds = await revocationWorkManager.checkedIds
     XCTAssertEqual(checkedIds, ["original"])
   }
 
   func testStop_WhenAScheduleIsStartingTheChecks_ThenTheReIssuanceStopsAfterItStarts() async {
+    // Given
     let gate = AsyncGate()
     let entered = expectation(description: "the revocation start began")
     let reIssuance = RecordingReIssuanceWorkManager()
     let startingScheduler = WalletWorkSchedulerImpl(
       revocationWorkManager: StubRevocationWorkManager(gates: [gate], entered: entered),
       reIssuanceWorkManager: reIssuance,
+      deferredIssuanceWorkManager: deferredIssuanceWorkManager,
       stopTimeout: 5,
       resetStatusProvider: WalletResetStatusProviderImpl()
     )
 
+    // When
     let scheduling = Task { await startingScheduler.schedule() }
     await fulfillment(of: [entered], timeout: 2)
     let stopping = Task { await startingScheduler.stop() }
@@ -138,12 +187,14 @@ final class TestWalletWorkScheduler: EudiTest {
     await scheduling.value
     let stopped = await stopping.value
 
+    // Then
     XCTAssertTrue(stopped)
     let events = await reIssuance.events
     XCTAssertEqual(events, ["start", "stop"])
   }
 
   func testStop_WhenTwoSchedulesAreStartingTheChecks_ThenTheReIssuanceStopsAfterBoth() async {
+    // Given
     let first = AsyncGate()
     let second = AsyncGate()
     let entered = expectation(description: "the first revocation start began")
@@ -151,10 +202,12 @@ final class TestWalletWorkScheduler: EudiTest {
     let startingScheduler = WalletWorkSchedulerImpl(
       revocationWorkManager: StubRevocationWorkManager(gates: [first, second], entered: entered),
       reIssuanceWorkManager: reIssuance,
+      deferredIssuanceWorkManager: deferredIssuanceWorkManager,
       stopTimeout: 5,
       resetStatusProvider: WalletResetStatusProviderImpl()
     )
 
+    // When
     let firstScheduling = Task { await startingScheduler.schedule() }
     await fulfillment(of: [entered], timeout: 2)
     let secondScheduling = Task { await startingScheduler.schedule() }
@@ -168,12 +221,14 @@ final class TestWalletWorkScheduler: EudiTest {
     await secondScheduling.value
     let stopped = await stopping.value
 
+    // Then
     XCTAssertTrue(stopped)
     let events = await reIssuance.events
     XCTAssertEqual(events, ["start", "start", "stop"])
   }
 
   func testScheduleRevocationCheck_WhenTheChecksAreStopped_ThenNoCheckRuns() async {
+    // Given
     let gate = AsyncGate()
     await gate.open()
     let checked = expectation(description: "revocation check ran")
@@ -182,33 +237,40 @@ final class TestWalletWorkScheduler: EudiTest {
     let stoppedScheduler = WalletWorkSchedulerImpl(
       revocationWorkManager: recorder,
       reIssuanceWorkManager: reIssuanceWorkManager,
+      deferredIssuanceWorkManager: deferredIssuanceWorkManager,
       stopTimeout: 5,
       resetStatusProvider: WalletResetStatusProviderImpl()
     )
     _ = await stoppedScheduler.stop()
 
+    // When
     await stoppedScheduler.scheduleRevocationCheck(afterReIssueOf: "original")
 
+    // Then
     await fulfillment(of: [checked], timeout: 0.5)
     let checkedIds = await recorder.checkedIds
     XCTAssertEqual(checkedIds, [])
   }
 
   func testScheduleRevocationCheck_WhenScheduledAgainAfterAStop_ThenTheCheckRuns() async {
+    // Given
     let gate = AsyncGate()
     await gate.open()
     let checked = expectation(description: "revocation check ran")
     let gatedScheduler = WalletWorkSchedulerImpl(
       revocationWorkManager: RecordingRevocationWorkManager(gate: gate, finished: checked),
       reIssuanceWorkManager: reIssuanceWorkManager,
+      deferredIssuanceWorkManager: deferredIssuanceWorkManager,
       stopTimeout: 5,
       resetStatusProvider: WalletResetStatusProviderImpl()
     )
     _ = await gatedScheduler.stop()
     await gatedScheduler.schedule()
 
+    // When
     await gatedScheduler.scheduleRevocationCheck(afterReIssueOf: "original")
 
+    // Then
     await fulfillment(of: [checked], timeout: 2)
   }
 }
@@ -246,6 +308,23 @@ private actor StubReIssuanceWorkManager: ReIssuanceWorkManager {
   func stop() async {
     await gate.wait()
   }
+}
+
+/// Holds `stop()` until its gate opens.
+private actor StubDeferredIssuanceWorkManager: DeferredIssuanceWorkManager {
+  private let gate: AsyncGate
+
+  init(gate: AsyncGate) {
+    self.gate = gate
+  }
+
+  func start() async {}
+
+  func stop() async {
+    await gate.wait()
+  }
+
+  func wake() async {}
 }
 
 /// Holds the n-th `start()` until its gate in `gates` opens, and fulfils `entered` when the first begins.

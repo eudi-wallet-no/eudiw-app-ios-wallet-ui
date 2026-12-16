@@ -136,14 +136,22 @@ software key in the Keychain.
 `authorizationFlowHandler` presents the issuer's sign-in during the authorization code flow and returns the
 redirect. It is optional: left unset, as in the reference app, WalletKit shows the sign-in in an
 `ASWebAuthenticationSession` sheet. A custom `AuthorizationFlowHandler` must return the full URL the issuer
-redirected to, and any error it throws fails the issuance unchanged.
-The session lock treats the issuer's sign-in the same way whichever handler shows it; see
+redirected to. When the wallet cancels an issuance task, such as when a new offer replaces it,
+the handler must cancel the pending authorization, dismiss any browser UI it owns, and throw
+`CancellationError`.
+The protected-flow timeout applies to every handler during issuer sign-in. If the handler opens
+a browser outside the wallet, the app checks the timeout when it returns. See
 [Session lock configuration](#session-lock-configuration).
 
 `authResponseIssChecking` decides whether the `iss` parameter of the issuer's authorization response is checked
 (RFC 9207): `.never` does not check it; `.ifSupported` requires it when the authorization server advertises support
 and checks any `iss` it receives; `.required` also fails the issuance when the server does not advertise it. The
 reference app sets no value and does not check `iss`, like the Android wallet.
+
+`rejectMissingMandatoryClaims` decides whether an issued credential that lacks a claim the issuer's metadata marks
+`mandatory: true` is refused: the credential is not stored and its issuance fails. The reference app sets no value, so
+WalletKit's default, `false`, applies and such a credential is stored, like the Android wallet. See GO_LIVE
+[Issuer Configuration](GO_LIVE.md#issuer-configuration-issuersconfig).
 
 `allowPlainJwtProof` selects the credential proof policy for that issuer. Leave it `false` (the default) to stay HAIP-compliant: the wallet sends only attested proofs, either the `attestation` proof type or a `jwt` proof carrying a key attestation from the Wallet Provider. Set it to `true` only for an issuer that does not support key attestation and requires a plain JWT proof; the wallet then also accepts plain `jwt` proofs signed with ES256, ES384 or ES512, and the proof key is no longer attested. The reference issuers require attested proofs, so every issuer in this repo sets it to `false`.
 
@@ -190,6 +198,14 @@ protocol WalletKitConfig: Sendable {
   /**
    * Trust configuration: ETSI LoTE (List of Trusted Entities) trust sources,
    * verification-context mappings and trust policies used for reader / issuer validation.
+   *
+   * `revocationPolicy` is set on both trust sources, so that a library default does not change it:
+   * `.disabled` for the development trust lists, `.ocspOnly` for the static fallback. Choose a
+   * policy for production; see GO_LIVE Trust Store.
+   *
+   * The ETSI source's `loteSignerTrustAnchors` authenticate the lists' signer: a list whose signing
+   * certificate is not one of them and does not chain to one of them is rejected, and with none every
+   * list is rejected.
    */
   var trustConfiguration: TrustConfiguration { get }
 }
@@ -197,7 +213,7 @@ protocol WalletKitConfig: Sendable {
 
 The *WalletKitConfigImpl* implementation of the *WalletKitConfig* protocol can be located inside the logic-core module. The resulting `TrustConfiguration` is passed to `EudiWallet` as the `trustConfig` argument in `WalletKitController`.
 
-The primary trust source is an ETSI LoTE (List of Trusted Entities) source that fetches signed trusted lists (PID / WRPAC / PubEAA providers) at runtime. A static list of bundled root certificates is configured as the `fallbackTrustSource`. These fallback certificates ship with this repo as DER files in [`Wallet/Certificate`](../Wallet/Certificate) (e.g. `pidissuerca02_eu.der`, `r45_staging.der`). The file names — without the `.der` extension — must match the array in `WalletKitConfigImpl.staticRootCertificates`, which loads each via `loadCertificate(_:)`. Replace the LoTE endpoints and the fallback anchors with your production values before go-live.
+The primary trust source is an ETSI LoTE (List of Trusted Entities) source that fetches signed trusted lists (PID / WRPAC / WRPRC / PubEAA providers) at runtime. A static list of bundled root certificates is configured as the `fallbackTrustSource`. These fallback certificates ship with this repo as DER files in [`Wallet/Certificate`](../Wallet/Certificate) (e.g. `pidissuerca02_eu.der`, `r45_staging.der`). The file names — without the `.der` extension — must match the arrays in `WalletKitConfigImpl.staticRootCertificates` and `WalletKitConfigImpl.loteSignerTrustAnchors`, which load each via `loadCertificate(_:)`. A trusted list is accepted only when its signing certificate is one of `loteSignerTrustAnchors` or chains to one of them; with none (for example when a file name does not match), every list is rejected. The signer's chain is checked offline, without a revocation check, whatever `revocationPolicy` says. The reference app passes `pidissuerca02_eu`, the CA that issues the development lists' signing certificate. Replace the LoTE endpoints, the list-signer anchors and the fallback anchors with your production values before go-live.
 
 ```swift
   var trustConfiguration: TrustConfiguration {
@@ -220,6 +236,7 @@ The primary trust source is an ETSI LoTE (List of Trusted Entities) source that 
       trustSource: .etsi(
         EtsiTrustSource(
           loteLocations: loteLocations,
+          loteSignerTrustAnchors: loteSignerTrustAnchors,
           contextTypeMappings: classifications,
           revocationPolicy: .disabled
         )
@@ -254,6 +271,10 @@ The primary trust source is an ETSI LoTE (List of Trusted Entities) source that 
       "pidissuerca02_ut",
       "r45_staging"
     ].compactMap { loadCertificate($0) }
+  }
+
+  var loteSignerTrustAnchors: [Data] {
+    ["pidissuerca02_eu"].compactMap { loadCertificate($0) }
   }
 ```
 
@@ -517,9 +538,9 @@ production values for every config surface listed below.
 | Configuration area | Source file | Production value to provide |
 | --- | --- | --- |
 | Build variant/type | `Wallet/Config/*.xcconfig`, `ConfigLogic.swift` | `BUILD_VARIANT = PROD`, `BUILD_TYPE = RELEASE` for production archives. |
-| Issuers | `WalletKitConfig.swift` | Production OpenID4VCI issuer URLs, client IDs, redirect URIs, PAR/DPoP policy, proof-type policy (`allowPlainJwtProof`), signed-metadata policy (`issuerMetadataPolicy`), registration check (`validateRegistrationCertificate`), credential encryption policy (`encryptionSupportConfig`), PoP key options (`popKeyOptions`), logo origins (`logoOrigins`), sign-in presentation (`authorizationFlowHandler`, optional) and display order. |
+| Issuers | `WalletKitConfig.swift` | Production OpenID4VCI issuer URLs, client IDs, redirect URIs, PAR/DPoP policy, proof-type policy (`allowPlainJwtProof`), signed-metadata policy (`issuerMetadataPolicy`), registration check (`validateRegistrationCertificate`), credential encryption policy (`encryptionSupportConfig`), mandatory-claims check (`rejectMissingMandatoryClaims`, optional), PoP key options (`popKeyOptions`), logo origins (`logoOrigins`), sign-in presentation (`authorizationFlowHandler`, optional) and display order. |
 | Wallet provider attestation | `WalletProviderAttestationConfig.swift` | Production Wallet Provider host used for wallet/key attestation. |
-| Reader trust anchors | `WalletKitConfig.swift`, certificate resources | Production IACA/reader/verifier trust anchors only, and a `revocationPolicy` other than `.disabled` on both trust sources; see GO_LIVE [Trust Store](GO_LIVE.md#trust-store). |
+| Trust anchors | `WalletKitConfig.swift`, certificate resources | Production IACA/reader/verifier trust anchors only, `loteSignerTrustAnchors` set to your scheme operator's list-signing certificate or a CA that issues only list-signing certificates, and a `revocationPolicy` other than `.disabled` on both trust sources; see GO_LIVE [Trust Store](GO_LIVE.md#trust-store). |
 | OpenID4VP | `WalletKitConfig.swift` | Approved client ID schemes, preregistered verifier entries where needed, the accepted transaction data types (`supportedTransactionDataTypes`), and the registration check (`validateRegistrationCertificate`). |
 | WalletKit storage/auth | `WalletKitConfig.swift`, `ConfigLogic.swift`, `EudiWallet.entitlements` | Production Keychain service (derived from the main app's bundle identifier) and access group (the first `keychain-access-groups` entry in `EudiWallet.entitlements`, read at launch by `Bundle.getKeychainAccessGroup()` into `ConfigLogic.keyChainConfig`), and the `userAuthenticationRequired` decision (`WalletKitConfig.swift`). For LoA High PID and other high-assurance EAA/QEAA credentials, require strong local authentication and Keychain/Secure Enclave-backed protection unless an approved remote high-assurance key protection design replaces local key use. |
 | WalletKit attestation key options | `WalletKitConfig.swift` (`keyOptions`) | Curve, secure area, access protection, access control, and key purposes used when creating attestation/proof keys during issuance, reissuance, deferred issuance, and resume. For LoA High PID and other high-assurance EAA/QEAA credentials, require Secure Enclave (with `.P256`) plus appropriate `accessProtection`/`accessControl`, or an approved remote high-assurance key protection design. |
@@ -534,6 +555,7 @@ production values for every config surface listed below.
 | Remote presentation ephemeral key handling | `WalletKitConfig.swift`, `WalletKitController.startSameDevicePresentation(deepLink:)` and `startCrossDevicePresentation(urlString:)`, WalletKit OpenID4VP integration | Ephemeral protocol key material must be generated per transaction, not reused across verifiers, and not persisted beyond the protocol flow. If WalletKit exposes a dedicated ephemeral key-storage option, configure it in the production integration and document the exact SDK API. |
 | Document issuance | `WalletKitConfig.swift` | Production credential policy, batch size, and reissuance thresholds. |
 | Revocation/status | `WalletKitConfig.swift` | Production status-check interval and failure behavior, and `workerStopTimeoutSeconds` (30 s): how long the factory reset waits for a background check under way before it gives up without deleting anything. |
+| Deferred issuance | `WalletKitConfig.swift` (`deferredIssuanceConfig`) | `initialPollingDelaySeconds` (5 s): the wait when the issuer sends no interval; `failureRetryDelaySeconds` (30 s): the shortest wait after a failed request, the issuer's last interval being waited when it is longer. Both must be above 0; agree them with the issuers' capacity. See [Deferred Issuance](GO_LIVE.md#deferred-issuance). |
 | Trust Mark | `WalletKitConfig.swift` (`trustMarkSource`) | Production Trust Mark resource URL, list of certified wallets URL, and the wallet's certification page URL. See [Trust Mark configuration](#trust-mark-configuration). |
 | RQES | `RQESConfig.swift` | Production QTSP/RSSP endpoint, TSA, client ID, redirect URI, hash policy, and logging policy. Do not hardcode production secrets. |
 | Deep links | `Wallet/Wallet.plist`, deep-link parsing code | Production URI schemes and strict validation. |
@@ -563,6 +585,7 @@ If you want to change or add your own, you can do it by adjusting the *Wallet.pl
 			<string>mdoc-openid4vp</string>
 			<string>openid4vp</string>
 			<string>haip-vp</string>
+			<string>eu-eaap</string>
 			<string>openid-credential-offer</string>
 			<string>haip-vci</string>
 			<string>rqes</string>
@@ -570,6 +593,9 @@ If you want to change or add your own, you can do it by adjusting the *Wallet.pl
 	</dict>
 </array>
 ```
+
+Clause 6.4.1 of ETSI TS 119 472-2 V1.2.1 requires an EUDI Wallet to support the custom scheme `eu-eaap` for its
+OpenID4VP authorization endpoint, so keep it when you change the others.
 
 Let's assume you want to add a new one for the credential offer (e.g., custom-my-offer://), the *Wallet.plist* should look like this:
 
@@ -587,6 +613,7 @@ Let's assume you want to add a new one for the credential offer (e.g., custom-my
 			<string>mdoc-openid4vp</string>
 			<string>openid4vp</string>
 			<string>haip-vp</string>
+			<string>eu-eaap</string>
 			<string>openid-credential-offer</string>
 			<string>haip-vci</string>
 			<string>rqes</string>
@@ -608,6 +635,7 @@ public extension DeepLink {
     case credential_offer
     case haip_vci
     case haip_vp
+    case eu_eaap
     case rqes
 
     static func parseType(
@@ -616,7 +644,8 @@ public extension DeepLink {
     ) -> Action? {
       switch scheme {
       case _ where openid4vp.getSchemas(with: urlSchemaController).contains(scheme),
-        _ where haip_vp.getSchemas(with: urlSchemaController).contains(scheme):
+        _ where haip_vp.getSchemas(with: urlSchemaController).contains(scheme),
+        _ where eu_eaap.getSchemas(with: urlSchemaController).contains(scheme):
         return .openid4vp
       case _ where credential_offer.getSchemas(with: urlSchemaController).contains(scheme),
         _ where haip_vci.getSchemas(with: urlSchemaController).contains(scheme):
@@ -641,6 +670,7 @@ public extension DeepLink {
     case credential_offer
     case haip_vci
     case haip_vp
+    case eu_eaap
     case rqes
     case custom_my_offer
 
@@ -650,7 +680,8 @@ public extension DeepLink {
     ) -> Action? {
       switch scheme {
       case _ where openid4vp.getSchemas(with: urlSchemaController).contains(scheme),
-        _ where haip_vp.getSchemas(with: urlSchemaController).contains(scheme):
+        _ where haip_vp.getSchemas(with: urlSchemaController).contains(scheme),
+        _ where eu_eaap.getSchemas(with: urlSchemaController).contains(scheme):
         return .openid4vp
       case _ where credential_offer.getSchemas(with: urlSchemaController).contains(scheme),
         _ where haip_vci.getSchemas(with: urlSchemaController).contains(scheme),
@@ -965,9 +996,10 @@ outlasts it ("Client Attestation has expired"); that limit is wallet-kit's, not 
   does not extend a session.
 * A lock dismisses whatever is presented over the wallet, the RQES screens included, and returns to the
   start-up screen, which asks for login (`RouterHost.requireLoginIfLocked`). After login the user starts
-  again from the dashboard; the flow that was on screen does not resume. A lock, and a wallet link that
-  returns to the dashboard, also end a running presentation, so a proximity session stops with its
-  screens, as on Android (`SessionCoordinatorHolder.clear`). While locked, the navigation
+  again from the dashboard; the flow that was on screen does not resume. A lock or a wallet link that
+  returns to the dashboard stops the active presentation coordinator (`SessionCoordinatorHolder.clear`).
+  The stopped remote coordinator refuses new sends and retries. Proximity transfer stops with its screens.
+  While locked, the navigation
   opens only the screens in `ConfigUiLogic.loginRouteKeys` (start-up, login, PIN creation, the Trust Mark
   introduction), so work that finishes after a lock cannot reopen the wallet.
 * `SessionLockController` applies the timeout when the app returns, before an incoming link is handled,
@@ -1105,6 +1137,11 @@ In `EudiReferenceWalletIDProvider/EudiReferenceWalletIDProvider.entitlements`, k
 <string>$(AppIdentifierPrefix)$(SHARED_APP_GROUP_IDENTIFIER)</string>
 ```
 
+Enable Digital Credentials API – Mobile Document Provider for both the main app and extension App IDs.
+Make sure their provisioning profiles grant the document types declared under
+`com.apple.developer.identity-document-services.document-provider.mobile-document-types` in the corresponding entitlements files.
+Regenerate both development and distribution profiles after changing the capability.
+
 3. **Ensure the main app has matching keychain sharing**
 
 In `EudiWallet.entitlements`, the main app uses:
@@ -1139,13 +1176,25 @@ The wallet registers while iOS reports its authorisation as `authorized` or `not
 
 Registrations are reconciled against wallet storage after every operation that adds or removes a document, when a revocation check stores or clears a record, when that setting changes, and, in a task of its own, once the dashboard has first loaded the documents after login or PIN creation (start-up loads none): a registration whose document is no longer held is removed.
 
+iOS also calls the extension to refresh registrations when the user re-enables the wallet as a document provider in
+iOS Settings. The extension loads the shared wallet documents and applies the same offering and eligibility checks
+while the main app is closed.
+
+If the documents cannot be read, the wallet keeps existing registrations when it can read the revocation records
+and finds no blocked document IDs. It withdraws the registrations if any document is known to be blocked or the
+revocation records cannot be read.
+
 ### Validation checklist
 
 - Wallet app and extension both sign correctly with your Team ID.
 - Extension target has `EudiReferenceWalletIDProvider.entitlements` assigned.
+- The main app and extension have matching Mobile Document Provider document types in their entitlements and
+  provisioning profiles.
 - `SHARED_APP_GROUP_IDENTIFIER` is present for all extension configurations.
 - Main app and extension resolve to the same runtime keychain access group.
 - On iOS 26.0 and later, registered CBOR documents appear in the extension request flow.
+- With the wallet closed, turn "Allow on Websites" off and back on in iOS Settings and verify a web request
+  offers the document. Repeat with the wallet's own DC API switch off and check that no document is offered.
 - The extension asks for the PIN or biometrics before it shows a request, and again on Accept.
 - The requester is shown without the verified badge and with the warning that its identity could not be
   verified; Accept waits for its acknowledgement. `DcApiHandler` returns no reader trust verdict (see GO_LIVE

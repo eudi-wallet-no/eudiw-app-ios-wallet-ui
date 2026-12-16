@@ -65,11 +65,18 @@ public protocol WalletKitController: Sendable {
   ) async throws -> IssuanceResult
   /// Throws `WalletCoreError.documentBlocked` for a document the issuer has revoked or suspended, checked just
   /// before the issuer is asked, so a background re-issuance that chose the document earlier refuses it too.
+  /// Throws `WalletCoreError.reIssuanceTypeChanged` when the issuer's credential configuration no longer carries
+  /// the document's format and type. WalletKit refuses before it asks for the credential, so the document is kept;
+  /// its own message names the configuration, so it is replaced here by one the user can read.
   func reIssueDocument(
     identifier: String,
     isBackgroundOperation: Bool
   ) async throws -> WalletStorage.Document
   func getDocumentCredentialOptions(with id: String) async -> CredentialOptions?
+  /// Throws `DeferredDocumentDeletedError` when the document is deleted before or while it is requested; the deletion
+  /// then removes the document's entry. Before asking, moves the entry's next attempt one wait ahead, so an app closed
+  /// before the answer arrives doesn't ask again at once when it opens. Throws `DeferredEntryStorageError` when the
+  /// entry can't be read or written; nothing is asked then.
   func requestDeferredIssuance(with doc: WalletStorage.Document) async throws -> any DocClaimsDecodable
   func resolveOfferUrlDocTypes(offerUri: String) async throws -> OfferedIssuanceModel
   func issueDocumentsByOfferUrl(
@@ -129,13 +136,25 @@ public protocol WalletKitController: Sendable {
   /// Whether the last revocation check could not refresh the document's status.
   func hasStatusRefreshFailure(with id: String) async -> Bool
 
-  func getDocumentStatus(for statusList: MdocDataModel18013.StatusList) async throws -> CredentialStatus
+  /// `docType` is the document's mdoc docType or SD-JWT vct; WalletKit uses it to pick the ETSI trust context the
+  /// status-list token is checked against.
+  func getDocumentStatus(for statusList: MdocDataModel18013.StatusList, docType: String) async throws -> CredentialStatus
   func isDocumentLowOnCredentials(document: (any DocClaimsDecodable)?) async -> Bool
 
   func storeFailedReIssuedDocuments(ids: [String]) async throws
   func removeAllFailedReIssuedDocuments() async throws
   /// Whether the last background re-issuance could not renew the document.
   func hasReIssuanceFailure(with id: String) async -> Bool
+  /// Deferred documents whose last request in this run of the app failed and that are still asked again, and those no
+  /// longer requested: expired or untrusted, until the user deletes them. A request that is still pending or issued
+  /// clears the first; they aren't stored, so a new launch shows them pending until a request fails again. Stored ones
+  /// are left out if the entries can't be read.
+  func fetchFailedDeferredDocumentIds() async -> Set<String>
+  /// Marks the documents the list shows as issued as seen, and returns those whose deferred credential arrived in this
+  /// run of the app and that the list hadn't pointed out yet, so it points each out once. Kept here, not in a screen,
+  /// so none is lost while the list isn't on screen or is built again after a lock. Not stored: a new launch points
+  /// out nothing.
+  func markIssuedDeferredDocumentsSeen(_ ids: Set<String>) async -> Set<String>
 
   func refreshUsageCounters() async throws
   func getIssuerRegistration(for offer: OfferedIssuanceModel) async -> IssuerRegistration?
@@ -175,9 +194,13 @@ final actor WalletKitControllerImpl: WalletKitController {
   private let revokedDocumentStorageController: any RevokedDocumentStorageController
   private let failedReIssuedDocStorageController: any FailedReIssuedDocStorageController
   private let statusRefreshFailureStorageController: any StatusRefreshFailureStorageController
+  private let deferredIssuanceStorageController: any DeferredIssuanceStorageController
   private let storageEraseController: StorageEraseController
   private let documentRegistrationManager: DocumentRegistrationManager
+  private let documentStorageService: any DataStorageService
   private let prefsController: PrefsController
+  /// Internal so tests can hold a deferred request open.
+  let deferredRequestGate = DeferredRequestGate()
   private let registrationCheckProvider: RegistrationCheckProvider
   private let registrationRunner = SerialCheckRunner()
   /// "Check Registration Certificates" as WalletKit was configured with it at launch; the setting applies after a
@@ -191,6 +214,10 @@ final actor WalletKitControllerImpl: WalletKitController {
   /// The link WalletKit got for each offer resolved, by the link the wallet received, so the issuance that follows
   /// uses the offer that was checked, also when another offer was opened in between.
   private var resolvedOfferLinks: [String: String] = [:]
+  /// See `markIssuedDeferredDocumentsSeen(_:)`. Leaves with the document when it is deleted.
+  private var unseenIssuedDeferredDocumentIds: Set<String> = []
+  /// See `fetchFailedDeferredDocumentIds()`. Leaves with the document when it is deleted.
+  private var failedDeferredRequestIds: Set<String> = []
 
   init(
     walletKitConfig: WalletKitConfig,
@@ -202,6 +229,7 @@ final actor WalletKitControllerImpl: WalletKitController {
     revokedDocumentStorageController: any RevokedDocumentStorageController,
     failedReIssuedDocStorageController: any FailedReIssuedDocStorageController,
     statusRefreshFailureStorageController: any StatusRefreshFailureStorageController,
+    deferredIssuanceStorageController: any DeferredIssuanceStorageController,
     storageEraseController: StorageEraseController,
     networkSessionProvider: NetworkSessionProvider,
     documentRegistrationManager: DocumentRegistrationManager,
@@ -217,6 +245,7 @@ final actor WalletKitControllerImpl: WalletKitController {
     self.revokedDocumentStorageController = revokedDocumentStorageController
     self.failedReIssuedDocStorageController = failedReIssuedDocStorageController
     self.statusRefreshFailureStorageController = statusRefreshFailureStorageController
+    self.deferredIssuanceStorageController = deferredIssuanceStorageController
     self.storageEraseController = storageEraseController
     self.documentRegistrationManager = documentRegistrationManager
     self.prefsController = prefsController
@@ -229,6 +258,12 @@ final actor WalletKitControllerImpl: WalletKitController {
     self.openID4VpConfig = openID4VpConfig
     self.urlSession = networkSessionProvider.urlSession
 
+    let documentStorageService = KeyChainStorageService(
+      serviceName: configLogic.keyChainConfig.documentStorageServiceName,
+      accessGroup: configLogic.keyChainConfig.keychainAccessGroup
+    )
+    self.documentStorageService = documentStorageService
+
     guard let walletKit = try? EudiWallet(
       eudiWalletConfig: EudiWalletConfiguration(
         serviceName: configLogic.keyChainConfig.documentStorageServiceName,
@@ -239,6 +274,7 @@ final actor WalletKitControllerImpl: WalletKitController {
         logFileName: walletKitConfig.logFileName
       ),
       trustConfig: walletKitConfig.trustConfiguration,
+      storageService: documentStorageService,
       openID4VpConfig: openID4VpConfig,
       openID4VciConfigurations: walletKitConfig.issuersConfig.mapValues { $0.config },
       networking: networkSessionProvider.urlSession,
@@ -345,7 +381,9 @@ final actor WalletKitControllerImpl: WalletKitController {
       offerLink = try await checkedOfferLink(for: offerUri)
     }
     let docTypes = docTypes.map { docType in
-      let credentialOptions = walletKitConfig.documentIssuanceConfig.credentialOptions(for: docType.documentTypeIdentifier)
+      let credentialOptions = walletKitConfig.documentIssuanceConfig.credentialOptions(
+        for: docType.documentTypeIdentifier
+      )
       return docType.copy(
         credentialOptions: credentialOptions,
         keyOptions: walletKitConfig.keyOptions
@@ -357,6 +395,7 @@ final actor WalletKitControllerImpl: WalletKitController {
       docTypes: docTypes,
       txCodeValue: txCodeValue
     )
+    await scheduleDeferredRequests(for: response.documents)
     await reconcileRegistrations()
     return IssuanceResult(
       documents: response.documents,
@@ -370,22 +409,51 @@ final actor WalletKitControllerImpl: WalletKitController {
   /// Deletes every document and updates the Digital Credential API registrations, also when the deletion fails
   /// part way, so a document that is gone is no longer offered.
   /// With the documents go every document's records (`deleteRecords(of:)`); the history stays.
+  /// Waits for any deferred request under way first, so no credential arrives after the documents are gone.
   func clearAllDocuments() async throws {
+    await deferredRequestGate.beginClearing()
+    do {
+      try await clearAllStoredDocuments()
+      await deferredRequestGate.endClearing()
+    } catch {
+      await deferredRequestGate.endClearing()
+      throw error
+    }
+  }
+
+  /// Waits for a deferred request under way for the document first, so its credential can't bring it back.
+  func deleteDocument(with id: String, status: DocumentStatus) async throws {
+    await deferredRequestGate.beginDeletion(of: id)
+    do {
+      try await deleteStoredDocument(with: id, status: statusToDelete(id: id, requested: status))
+      await deferredRequestGate.endDeletion(of: id)
+    } catch {
+      await deferredRequestGate.endDeletion(of: id)
+      throw error
+    }
+  }
+
+  private func clearAllStoredDocuments() async throws {
     do {
       try await wallet.deleteAllDocuments()
     } catch {
       await reconcileRegistrations()
       throw error
     }
+    unseenIssuedDeferredDocumentIds.removeAll()
+    failedDeferredRequestIds.removeAll()
     try? await revokedDocumentStorageController.deleteAll()
     try? await statusRefreshFailureStorageController.deleteAll()
     try? await bookmarkStorageController.deleteAll()
     try? await failedReIssuedDocStorageController.deleteAll()
+    try? await deferredIssuanceStorageController.deleteAll()
     await reconcileRegistrations()
   }
 
-  func deleteDocument(with id: String, status: DocumentStatus) async throws {
+  private func deleteStoredDocument(with id: String, status: DocumentStatus) async throws {
     try await wallet.deleteDocument(id: id, status: status)
+    unseenIssuedDeferredDocumentIds.remove(id)
+    failedDeferredRequestIds.remove(id)
     do {
       try await deleteRecords(of: id)
     } catch {
@@ -393,6 +461,18 @@ final actor WalletKitControllerImpl: WalletKitController {
       throw error
     }
     await reconcileRegistrations()
+  }
+
+  /// A deferred document whose credential arrived while its deletion waited is now issued, under the same id.
+  private func statusToDelete(id: String, requested: DocumentStatus) -> DocumentStatus {
+    guard
+      requested == .deferred,
+      !fetchDeferredDocuments().contains(where: { $0.id == id }),
+      fetchDocument(with: id) != nil
+    else {
+      return requested
+    }
+    return .issued
   }
 
   func loadDocuments() async throws {
@@ -494,6 +574,7 @@ final actor WalletKitControllerImpl: WalletKitController {
         )
       }
     )
+    await scheduleDeferredRequests(for: response.documents)
     await reconcileRegistrations()
     return IssuanceResult(
       documents: response.documents,
@@ -568,12 +649,17 @@ final actor WalletKitControllerImpl: WalletKitController {
       documentId: identifier,
       documentTypeIdentifier: document?.documentTypeIdentifier
     )
-    let response = try await wallet.reissueDocument(
-      documentId: identifier,
-      credentialOptions: credentialOptions,
-      keyOptions: walletKitConfig.keyOptions,
-      backgroundOnly: isBackgroundOperation
-    )
+    let response: IssuerResponse
+    do {
+      response = try await wallet.reissueDocument(
+        documentId: identifier,
+        credentialOptions: credentialOptions,
+        keyOptions: walletKitConfig.keyOptions,
+        backgroundOnly: isBackgroundOperation
+      )
+    } catch let error as WalletError where error.code == .reissuanceConfigurationMismatch {
+      throw WalletCoreError.reIssuanceTypeChanged
+    }
     guard let document = response.documents.first else {
       throw WalletCoreError.unableToIssueAndStore
     }
@@ -581,29 +667,91 @@ final actor WalletKitControllerImpl: WalletKitController {
     if !response.documents.contains(where: { $0.id == identifier }) {
       try? await deleteRecords(of: identifier, keepingRevocationRecord: true)
     }
+    await scheduleDeferredRequests(for: response.documents)
     await reconcileRegistrations()
     return document
   }
 
+  /// Records whether the request failed (`fetchFailedDeferredDocumentIds()`). A deletion, a cancelled check or a
+  /// failure of the wallet itself (`DeferredRequestFailure.local`) isn't a failed request.
   func requestDeferredIssuance(with doc: WalletStorage.Document) async throws -> any DocClaimsDecodable {
+    do {
+      let document = try await requestDeferredIssuanceInGate(with: doc)
+      failedDeferredRequestIds.remove(doc.id)
+      return document
+    } catch {
+      if !(error is DeferredDocumentDeletedError), !Task.isCancelled, DeferredRequestFailure(error) != .local {
+        failedDeferredRequestIds.insert(doc.id)
+      }
+      throw error
+    }
+  }
+
+  private func requestDeferredIssuanceInGate(with doc: WalletStorage.Document) async throws -> any DocClaimsDecodable {
+    guard fetchDeferredDocuments().contains(where: { $0.id == doc.id }) else {
+      throw DeferredDocumentDeletedError()
+    }
     guard
       let metadata = DocMetadata(from: doc.metadata)
     else {
       throw WalletCoreError.missingMetadata
     }
+    guard await deferredRequestGate.beginRequest(for: doc.id) else {
+      throw DeferredDocumentDeletedError()
+    }
+    guard fetchDeferredDocuments().contains(where: { $0.id == doc.id }) else {
+      await deferredRequestGate.endRequest(for: doc.id)
+      throw DeferredDocumentDeletedError()
+    }
+    do {
+      let document = try await requestDeferredCredential(for: doc, metadata: metadata)
+      await deferredRequestGate.endRequest(for: doc.id)
+      return document
+    } catch {
+      await deferredRequestGate.endRequest(for: doc.id)
+      throw error
+    }
+  }
+
+  /// Runs while the gate holds a deletion of the document back. A deletion that started meanwhile wins: the
+  /// answer is dropped, and the deletion then removes the document, issued or not.
+  private func requestDeferredCredential(
+    for doc: WalletStorage.Document,
+    metadata: DocMetadata
+  ) async throws -> any DocClaimsDecodable {
+    let lastInterval = try await lastDeferredInterval(of: doc)
+    try await postponeNextDeferredRequest(for: doc.id, lastInterval: lastInterval)
     let credentialOptions = await resolveCredentialOptions(
       documentId: doc.id,
       documentTypeIdentifier: doc.documentTypeIdentifier
     )
-    let result = try await wallet.requestDeferredIssuance(
-      issuerName: metadata.credentialIssuerIdentifier,
-      deferredDoc: doc,
-      credentialOptions: credentialOptions,
-      keyOptions: walletKitConfig.keyOptions
-    )
+    let result: WalletStorage.Document
+    do {
+      result = try await wallet.requestDeferredIssuance(
+        issuerName: metadata.credentialIssuerIdentifier,
+        deferredDoc: doc,
+        credentialOptions: credentialOptions,
+        keyOptions: walletKitConfig.keyOptions
+      )
+    } catch {
+      if await deferredRequestGate.isDeleting(doc.id) {
+        throw DeferredDocumentDeletedError()
+      }
+      throw error
+    }
+    if await deferredRequestGate.isDeleting(doc.id) {
+      throw DeferredDocumentDeletedError()
+    }
     if result.isDeferred {
+      try await scheduleNextDeferredRequest(
+        for: doc.id,
+        interval: result.deferredIssuanceInterval,
+        lastInterval: lastInterval
+      )
       return result.transformToDeferredDecodable()
     } else if let issued = fetchDocument(with: result.id) {
+      try? await deferredIssuanceStorageController.delete(doc.id)
+      recordUnseenIssuedDeferredDocument(result.id)
       if result.id != doc.id {
         try? await deleteRecords(of: doc.id)
       }
@@ -614,10 +762,69 @@ final actor WalletKitControllerImpl: WalletKitController {
     }
   }
 
-  /// Deletes the records the wallet keeps for a document: its revocation record, refresh failure, bookmark and failed
-  /// re-issue, as Android's `deleteDocumentRecords`; its history stays, a legal record. After a re-issue the
-  /// original's revocation record stays until the check after the re-issue has read it.
+  /// Adds an entry for each deferred document WalletKit returned. A failed write doesn't fail
+  /// the issuance; the document is already stored.
+  /// Also wakes the deferred work manager, which adds the entry itself if the write failed.
+  private func scheduleDeferredRequests(for documents: [WalletStorage.Document]) async {
+    let entries = deferredIssuanceSchedule.entries(for: documents, at: Date())
+    guard !entries.isEmpty else { return }
+    try? await deferredIssuanceStorageController.store(entries)
+    NotificationCenter.default.post(name: .deferredIssuanceEntered, object: nil)
+  }
+
+  /// The entry's last interval, or the document's own when the entry has none or there is no entry yet. Any other read
+  /// error throws `DeferredEntryStorageError`.
+  private func lastDeferredInterval(of doc: WalletStorage.Document) async throws -> TimeInterval? {
+    let entry: DeferredIssuance?
+    do {
+      entry = try await deferredIssuanceStorageController.retrieve(doc.id)
+    } catch logic_storage.StorageError.itemNotFound {
+      entry = nil
+    } catch {
+      throw DeferredEntryStorageError()
+    }
+    return entry?.interval ?? doc.deferredIssuanceInterval
+  }
+
+  /// Runs inside the request gate, so a deletion waiting for this request removes the entry afterwards and none is
+  /// left without its document. The answer then replaces the entry, or its deletion removes it. Nothing is asked if
+  /// it can't be written.
+  private func postponeNextDeferredRequest(for id: String, lastInterval: TimeInterval?) async throws {
+    try await writeDeferredEntry(
+      deferredIssuanceSchedule.beforeRequest(identifier: id, lastInterval: lastInterval, at: Date())
+    )
+  }
+
+  /// WalletKit doesn't persist the interval of a "still pending" response, so the wallet keeps it in its own entry.
+  /// When the answer has none, `lastInterval` is waited.
+  private func scheduleNextDeferredRequest(
+    for id: String,
+    interval: TimeInterval?,
+    lastInterval: TimeInterval?
+  ) async throws {
+    try await writeDeferredEntry(
+      deferredIssuanceSchedule.stillPending(identifier: id, interval: interval, lastInterval: lastInterval, at: Date())
+    )
+  }
+
+  private func writeDeferredEntry(_ entry: DeferredIssuance) async throws {
+    do {
+      try await deferredIssuanceStorageController.update(entry)
+    } catch {
+      throw DeferredEntryStorageError()
+    }
+  }
+
+  private var deferredIssuanceSchedule: DeferredIssuanceSchedule {
+    DeferredIssuanceSchedule(config: walletKitConfig.deferredIssuanceConfig)
+  }
+
+  /// Deletes the records the wallet keeps for a document: its deferred request, revocation record, refresh failure,
+  /// bookmark and failed re-issue, as Android's `deleteDocumentRecords` does for the records it keeps; its history
+  /// stays, a legal record. The deferred request goes first, so no request entry outlives a deletion that fails part
+  /// way. After a re-issue the original's revocation record stays until the check after the re-issue has read it.
   private func deleteRecords(of id: String, keepingRevocationRecord: Bool = false) async throws {
+    try await deferredIssuanceStorageController.delete(id)
     if !keepingRevocationRecord {
       try await revokedDocumentStorageController.delete(id)
     }
@@ -666,6 +873,7 @@ final actor WalletKitControllerImpl: WalletKitController {
       credentialOptions: credentialOptions,
       keyOptions: walletKitConfig.keyOptions
     )
+    await scheduleDeferredRequests(for: [document])
     await reconcileRegistrations()
     return document
   }
@@ -923,6 +1131,7 @@ final actor WalletKitControllerImpl: WalletKitController {
     try await revokedDocumentStorageController.deleteAll()
     try await failedReIssuedDocStorageController.deleteAll()
     try await statusRefreshFailureStorageController.deleteAll()
+    try await deferredIssuanceStorageController.deleteAll()
     try await storageEraseController.eraseStore()
   }
 
@@ -1046,8 +1255,11 @@ final actor WalletKitControllerImpl: WalletKitController {
     return record.revocationStatus
   }
 
-  func getDocumentStatus(for statusList: MdocDataModel18013.StatusList) async throws -> CredentialStatus {
-    return try await wallet.getDocumentStatus(for: statusList)
+  func getDocumentStatus(
+    for statusList: MdocDataModel18013.StatusList,
+    docType: String
+  ) async throws -> CredentialStatus {
+    return try await wallet.getDocumentStatus(for: statusList, docType: docType)
   }
 
   func storeFailedReIssuedDocuments(ids: [String]) async throws {
@@ -1060,6 +1272,23 @@ final actor WalletKitControllerImpl: WalletKitController {
 
   func hasReIssuanceFailure(with id: String) async -> Bool {
     (try? await failedReIssuedDocStorageController.retrieve(id)) != nil
+  }
+
+  func fetchFailedDeferredDocumentIds() async -> Set<String> {
+    let entries = (try? await deferredIssuanceStorageController.retrieveAllEntries()) ?? []
+    let stoppedIds = entries.filter { $0.state == .failed || $0.state == .untrusted }.map(\.identifier)
+    return Set(stoppedIds).union(failedDeferredRequestIds)
+  }
+
+  func markIssuedDeferredDocumentsSeen(_ ids: Set<String>) async -> Set<String> {
+    let unseen = unseenIssuedDeferredDocumentIds.intersection(ids)
+    unseenIssuedDeferredDocumentIds.subtract(unseen)
+    return unseen
+  }
+
+  /// Internal so tests can add one without a deferred request.
+  func recordUnseenIssuedDeferredDocument(_ id: String) {
+    unseenIssuedDeferredDocumentIds.insert(id)
   }
 
   func refreshUsageCounters() async throws {
@@ -1089,42 +1318,41 @@ extension WalletKitControllerImpl {
   /// Registers the issued CBOR documents for the Digital Credential API, leaving out every document with a
   /// revocation record (revoked, suspended or unrecognised), as the Android wallet does. When the records cannot be
   /// read, or the user has turned the offering off, nothing is registered.
-  /// Passes run one at a time (`SerialCheckRunner`): a call during a pass makes it run once more, and the call
-  /// returns when no pass is left, so an earlier pass cannot register documents after the one that withdrew them.
+  /// Each process serializes its passes. After applying a snapshot, it rereads the shared state so a concurrent
+  /// update from the app or extension can be applied before the pass finishes.
   func reconcileRegistrations() async {
+    guard #available(iOS 26.0, *) else { return }
     await registrationRunner.run { await self.reconcileRegistrationsOnce() }
     await registrationRunner.waitUntilIdle()
   }
 
   private func reconcileRegistrationsOnce() async {
-    let blocked = try? await fetchRevokedDocumentStatuses()
-    let candidates = fetchIssuedDocuments()
-      .filter { $0.docDataFormat == .cbor }
-      .map {
-        RegistrationDescriptor(
-          documentIdentifier: $0.id,
-          mobileDocumentType: $0.docType,
-          invalidationDate: $0.validUntil
+    await DocumentRegistrationUpdate.reconcile(
+      snapshot: {
+        await DocumentRegistrationUpdate.snapshot(
+          isOffering: self.prefsController.getBool(forKey: .offerDocumentsToApps),
+          blockedDocumentIds: { Set(try await self.fetchRevokedDocumentStatuses().keys) },
+          candidates: { try await self.registrationCandidates() }
         )
-      }
-    await documentRegistrationManager.reconcile(
-      desired: Self.registrationDescriptors(
-        candidates: candidates,
-        blockedDocumentIds: blocked.map { Set($0.keys) },
-        isOffering: prefsController.getBool(forKey: .offerDocumentsToApps)
-      )
+      },
+      apply: { await self.documentRegistrationManager.reconcile(desired: $0) }
     )
   }
 
-  /// The candidates without a revocation record; none while the offering is off or when the records could not be
-  /// read (`blockedDocumentIds` is nil).
-  static func registrationDescriptors(
-    candidates: [RegistrationDescriptor],
-    blockedDocumentIds: Set<String>?,
-    isOffering: Bool
-  ) -> [RegistrationDescriptor] {
-    guard isOffering, let blockedDocumentIds else { return [] }
-    return candidates.filter { !blockedDocumentIds.contains($0.documentIdentifier) }
+  /// Reads the shared store so a long-lived extension never registers a document from a stale WalletKit cache.
+  private func registrationCandidates() async throws -> [RegistrationDescriptor] {
+    let documents = try await documentStorageService.loadDocuments(status: .issued) ?? []
+    return documents.compactMap { document -> RegistrationDescriptor? in
+      guard document.docDataFormat == .cbor,
+            let model = StorageManager.toCborMdocModel(doc: document, uiCulture: wallet.eudiWalletConfig.uiCulture) else {
+        return nil
+      }
+      return RegistrationDescriptor(
+        documentIdentifier: model.id,
+        mobileDocumentType: model.docType,
+        invalidationDate: model.validUntil
+      )
+    }
   }
 }
 

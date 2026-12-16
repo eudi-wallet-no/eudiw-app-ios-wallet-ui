@@ -76,6 +76,8 @@ final class LocalizableManager: LocalizableManagerType {
       bundle.localizedStringWithArguments(forKey: "request_data_share_title", arguments: args)
     case .requestCombinationTitle(let args):
       bundle.localizedStringWithArguments(forKey: "request_combination_title", arguments: args)
+    case .requestCredentialChoiceTitle:
+      bundle.localizedString(forKey: "request_credential_choice_title")
     case .requestRequestedDataTitle:
       bundle.localizedString(forKey: "request_requested_data_title")
     case .requestTransactionDataSectionTitle:
@@ -282,6 +284,8 @@ final class LocalizableManager: LocalizableManagerType {
       bundle.localizedString(forKey: "ble_disabled_modal_button")
     case .requestDataNoDocument:
       bundle.localizedString(forKey: "request_data_no_document")
+    case .requestDataNoDetailsShared:
+      bundle.localizedString(forKey: "request_data_no_details_shared")
     case .issuanceDetailsDeletionTitle(let args):
       bundle.localizedStringWithArguments(forKey: "issuance_details_doc_deletion_title", arguments: args)
     case .deleteDocument:
@@ -332,10 +336,8 @@ final class LocalizableManager: LocalizableManagerType {
       bundle.localizedString(forKey: "issuance_failed")
     case .pending:
       bundle.localizedString(forKey: "pending")
-    case .deferredDocumentsIssuedModalTitle:
-      bundle.localizedString(forKey: "deferred_document_issued_modal_title")
-    case .defferedDocumentsIssuedModalCaption:
-      bundle.localizedString(forKey: "deferred_document_issued_modal_caption")
+    case .deferredDocumentsIssuedAnnouncement(let args):
+      bundle.localizedStringWithArguments(forKey: "deferred_documents_issued_announcement", arguments: args)
     case .retrieveLogs:
       bundle.localizedString(forKey: "retrieve_logs")
     case .qrScanInformativeText:
@@ -454,8 +456,8 @@ final class LocalizableManager: LocalizableManagerType {
       bundle.localizedString(forKey: "filters")
     case .sortByIssuedDateSectionTitle:
       bundle.localizedString(forKey: "sort_by_issued_date")
-    case .showResults:
-      bundle.localizedString(forKey: "show_results")
+    case .applyButton:
+      bundle.localizedString(forKey: "apply_button")
     case .reset:
       bundle.localizedString(forKey: "reset")
     case .all:
@@ -682,6 +684,8 @@ final class LocalizableManager: LocalizableManagerType {
       bundle.localizedString(forKey: "document_details_issuer_card_re_issuance_failed_text")
     case .documentDetailsReIssueBlockedText:
       bundle.localizedString(forKey: "document_details_re_issue_blocked_text")
+    case .documentDetailsReIssueTypeChangedText:
+      bundle.localizedString(forKey: "document_details_re_issue_type_changed_text")
     case .documentDetailsIssuerCardExpiredMessageText:
       bundle.localizedString(forKey: "document_details_issuer_card_expired_message_text")
     case .documentDetailsIssuerCardIssuedActionButtonText:
