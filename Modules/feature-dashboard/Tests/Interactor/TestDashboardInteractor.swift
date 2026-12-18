@@ -25,23 +25,72 @@ final class TestDashboardInteractor: EudiTest {
   
   var interactor: DashboardInteractor!
   var walletKitController: MockWalletKitController!
+  var walletWorkScheduler: MockWalletWorkScheduler!
   
   override func setUp() {
     self.walletKitController = MockWalletKitController()
+    self.walletWorkScheduler = MockWalletWorkScheduler()
     self.interactor = DashboardInteractorImpl(
-      walletKitController: walletKitController
+      walletKitController: walletKitController,
+      walletWorkScheduler: walletWorkScheduler
     )
   }
   
   override func tearDown() {
     self.interactor = nil
+    self.walletKitController = nil
+    self.walletWorkScheduler = nil
   }
   
-  func testGetWalletKitController_WhenInteractorReturnsWalletKitController_ThenVerifyControllerIsInjected() async {
-    // Given / When
-    let result = await interactor.getWalletKitController()
-    
+  func testLoadDocuments_WhenCalled_ThenTheWalletLoadsItsDocuments() async {
+    // Given
+    stub(walletKitController) { mock in
+      when(mock.loadDocuments()).thenDoNothing()
+    }
+
+    // When
+    await interactor.loadDocuments()
+
     // Then
-    XCTAssertTrue(result is MockWalletKitController, "The result should be of type MockWalletKitController")
+    verify(walletKitController).loadDocuments()
+  }
+
+  func testLoadDocuments_WhenLoadingFails_ThenSwallowsTheError() async {
+    // Given
+    stub(walletKitController) { mock in
+      when(mock.loadDocuments()).thenThrow(WalletCoreError.unableFetchDocument)
+    }
+
+    // When
+    await interactor.loadDocuments()
+
+    // Then
+    verify(walletKitController).loadDocuments()
+  }
+
+  func testReconcileRegistrations_WhenCalled_ThenTheControllerReconcilesThem() async {
+    // Given
+    stub(walletKitController) { mock in
+      when(mock.reconcileRegistrations()).thenDoNothing()
+    }
+
+    // When
+    await interactor.reconcileRegistrations()
+
+    // Then
+    verify(walletKitController).reconcileRegistrations()
+  }
+
+  func testStartWorkers_WhenCalled_ThenSchedulesTheBackgroundChecks() async {
+    // Given
+    stub(walletWorkScheduler) { mock in
+      when(mock.schedule()).thenDoNothing()
+    }
+
+    // When
+    await interactor.startWorkers()
+
+    // Then
+    verify(walletWorkScheduler).schedule()
   }
 }

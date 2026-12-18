@@ -1,13 +1,13 @@
 {
-  "originHash" : "0b0d4502f74cb6bfa6c2cb58be23179ec8b90a468be3a84b29c30cb7cebf922f",
+  "originHash" : "02431207bb7aa657748b66f3ed15954cd66f2a759cc8fbe7a8151e6350924596",
   "pins" : [
     {
       "identity" : "activityindicatorview",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/exyte/ActivityIndicatorView.git",
       "state" : {
-        "revision" : "36140867802ae4a1d2b11490bcbbefe058001d14",
-        "version" : "1.2.1"
+        "revision" : "41f89372c018decaf965e8dddeb6e5347741beb4",
+        "version" : "2.0.2"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tadija/AEXML.git",
       "state" : {
-        "revision" : "db806756c989760b35108146381535aec231092b",
-        "version" : "4.7.0"
+        "revision" : "d2083adcf4d1383c858f5d3d0f24256459d3f59a",
+        "version" : "4.7.4"
       }
     },
     {
@@ -42,8 +42,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/av-lib-ios-w3c-dc-api.git",
       "state" : {
-        "revision" : "f1e76e2f2c92fe0815ff0f2b999872909dbfcc87",
-        "version" : "0.26.2"
+        "revision" : "8c08974c708c793822ba4b694e77fa2b7dbbd144",
+        "version" : "1.0.0"
       }
     },
     {
@@ -60,7 +60,6 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/rhummelmose/BluetoothKit.git",
       "state" : {
-        "branch" : "master",
         "revision" : "d6ab93cb3f98d9c4033bd37413d9fe90a4647cb4"
       }
     },
@@ -114,8 +113,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-model.git",
       "state" : {
-        "revision" : "d3dfc244fe5737fc1ea2fa137bffcd9914ab2e72",
-        "version" : "0.27.2"
+        "revision" : "6e598150071d5b1f13985375f7a3572ca1f4b6c6",
+        "version" : "1.0.0"
       }
     },
     {
@@ -123,17 +122,17 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-transfer.git",
       "state" : {
-        "revision" : "ebaa2f516f6b2dc33310afec273b01f39060499c",
-        "version" : "0.28.1"
+        "revision" : "37971f6fcd01d295fea1bc932b46628d665d5a20",
+        "version" : "1.1.0"
       }
     },
     {
       "identity" : "eudi-lib-ios-iso18013-security",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-iso18013-security.git",
+      "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-iso18013-security",
       "state" : {
-        "revision" : "73ef6927be23c1f8f2c5c8c37d7b4459c36e4d9e",
-        "version" : "0.28.1"
+        "revision" : "76c195a944736cb6f0c2a782680ced291b7e6f71",
+        "version" : "1.1.0"
       }
     },
     {
@@ -141,8 +140,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-openid4vci-swift.git",
       "state" : {
-        "revision" : "9126d54189c08f4ee38f78f800bc6011648d8bf4",
-        "version" : "0.55.5"
+        "revision" : "80393edffa752f2fad7bfe3d7caeecabca7cffaa",
+        "version" : "1.0.0"
       }
     },
     {
@@ -150,8 +149,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-openid4vp-swift.git",
       "state" : {
-        "revision" : "bce7772e6c4f61699729c4f3368d0c996f180c54",
-        "version" : "0.43.2"
+        "revision" : "7c29674f539c2d08c0168b73e23d96810852fc03",
+        "version" : "1.0.0"
       }
     },
     {
@@ -159,8 +158,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-rqes-csc-swift.git",
       "state" : {
-        "revision" : "c5e2abe51eaad8920aa1d7a8a35dc2b8cddd001a",
-        "version" : "0.10.0"
+        "revision" : "d18d083d77ca8c01ae6fd63720b00c16411b2e19",
+        "version" : "1.0.0"
       }
     },
     {
@@ -168,8 +167,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-rqes-kit.git",
       "state" : {
-        "revision" : "369ac536d5fc3f5f4e5776f33f8cc7acf6e69c2e",
-        "version" : "0.11.2"
+        "revision" : "b9fb3207282c15db6fe5d5be96a0c65ef37a9cf2",
+        "version" : "1.0.0"
       }
     },
     {
@@ -177,8 +176,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-rqes-ui.git",
       "state" : {
-        "revision" : "a0a840cc00d46993910ff6d55ca6ad2fb144b3be",
-        "version" : "0.4.7"
+        "revision" : "12565133b7aefb152adfcd75b4563f4d70a6ae4b",
+        "version" : "1.0.0"
       }
     },
     {
@@ -186,8 +185,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-statium-swift.git",
       "state" : {
-        "revision" : "da66b71423a5b8a27799d105449d3c0e154230dc",
-        "version" : "0.6.0"
+        "revision" : "ac19e09d3bf47c764f9e4c9a88a8d7d43b72f1f0",
+        "version" : "1.0.1"
       }
     },
     {
@@ -195,8 +194,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-wallet-kit.git",
       "state" : {
-        "revision" : "60c46fc3ae9851d1b9839df3ff9619827cccb4f0",
-        "version" : "0.56.2"
+        "revision" : "45f1af9df5ff8bba6985f1294152a399597413e0",
+        "version" : "1.3.2"
       }
     },
     {
@@ -204,8 +203,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-ios-wallet-storage.git",
       "state" : {
-        "revision" : "964aefcc29eae64036b30d868ef748da44e427c5",
-        "version" : "0.26.2"
+        "revision" : "4283066f7f50c23e385eb5a6bd051c382c3defc6",
+        "version" : "1.1.0"
       }
     },
     {
@@ -222,14 +221,14 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/eu-digital-identity-wallet/eudi-lib-sdjwt-swift.git",
       "state" : {
-        "revision" : "0cc38aaab39bc41f61799e03322d0b7fdbb8705d",
-        "version" : "0.14.7"
+        "revision" : "af032247bff8fef17a565e869d6276598b1e7485",
+        "version" : "1.0.0"
       }
     },
     {
       "identity" : "filekit",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/nvzqz/FileKit.git",
+      "location" : "https://github.com/nvzqz/FileKit",
       "state" : {
         "revision" : "9006d2888025fbe893c3c396327b2fe45a8c177b",
         "version" : "6.1.0"
@@ -285,8 +284,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/PhoneNumberKit/PhoneNumberKit",
       "state" : {
-        "revision" : "cf2f1df6f2fe8b49701f4b43f0e97c7bd113d034",
-        "version" : "5.0.8"
+        "revision" : "3c9c4e9f084c7bf8b51b1f078867dbd8f51eb1b2",
+        "version" : "5.0.15"
       }
     },
     {
@@ -294,8 +293,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/onevcat/Rainbow",
       "state" : {
-        "revision" : "cdf146ae671b2624917648b61c908d1244b98ca1",
-        "version" : "4.2.1"
+        "revision" : "711ca908ca19d16e577d575c8d0a48151a16bb1b",
+        "version" : "4.2.2"
       }
     },
     {
@@ -330,8 +329,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/GigaBitcoin/secp256k1.swift.git",
       "state" : {
-        "revision" : "e70a10e036a55fffea31568f0af92d69b6d449cd",
-        "version" : "0.23.2"
+        "revision" : "bcd6dd8e615ce243eab7097f213c8c4b39305a2e",
+        "version" : "0.24.0"
       }
     },
     {
@@ -346,7 +345,7 @@
     {
       "identity" : "stencil",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/kylef/Stencil.git",
+      "location" : "https://github.com/kylef/Stencil",
       "state" : {
         "revision" : "4f222ac85d673f35df29962fc4c36ccfdaf9da5b",
         "version" : "0.15.1"
@@ -366,8 +365,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-asn1.git",
       "state" : {
-        "revision" : "d9a5b37470adc940d22c3bcd5ca6953a516b727f",
-        "version" : "1.7.2"
+        "revision" : "811e7af3a1829600a9bc34e03ff70d2e849c28c7",
+        "version" : "1.7.6"
       }
     },
     {
@@ -375,8 +374,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-certificates.git",
       "state" : {
-        "revision" : "c8aece90ea05f9866bd392a5bf13b5cae56c0e03",
-        "version" : "1.20.0"
+        "revision" : "ac5e08be49ab662815859ef1029b757fa857ae2c",
+        "version" : "1.21.2"
       }
     },
     {
@@ -384,8 +383,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-collections.git",
       "state" : {
-        "revision" : "a0cb0954ecb21e4e31b0070e6ed5674e8556685a",
-        "version" : "1.6.0"
+        "revision" : "1fafba0208bc3daf47ecd707fc41d2f40c4337e7",
+        "version" : "1.7.7"
       }
     },
     {
@@ -402,8 +401,17 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-log.git",
       "state" : {
-        "revision" : "9c6fb14227f55d8f711ce3847dc2f419fb0ecacb",
-        "version" : "1.15.1"
+        "revision" : "c7413d967b97aae67c46452bf7645bdb7b200e8e",
+        "version" : "1.17.2"
+      }
+    },
+    {
+      "identity" : "swift-log-oslog",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-log-oslog.git",
+      "state" : {
+        "revision" : "7fc713d7cdc6987cfe78945f8fd1f1f0c44c3889",
+        "version" : "0.1.0"
       }
     },
     {
@@ -420,8 +428,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/niscy-eudiw/SwiftCBOR.git",
       "state" : {
-        "revision" : "e8fef8613a4c32b150885fec8f32c2ebfe0501c4",
-        "version" : "0.6.5"
+        "revision" : "89360f74e895effa3b65e5e2f2c1e359160f8b69",
+        "version" : "0.7.0"
       }
     },
     {
@@ -472,10 +480,19 @@
     {
       "identity" : "tomlkit",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/LebJe/TOMLKit.git",
+      "location" : "https://github.com/LebJe/TOMLKit",
       "state" : {
         "revision" : "ec6198d37d495efc6acd4dffbd262cdca7ff9b3f",
         "version" : "0.6.0"
+      }
+    },
+    {
+      "identity" : "xcode-project-format",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/xcode-project-format.git",
+      "state" : {
+        "revision" : "c132630aabf40f6d6c3f7bb004595d2e5a28ea42",
+        "version" : "0.1.0"
       }
     },
     {
@@ -483,8 +500,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tuist/XcodeProj",
       "state" : {
-        "revision" : "cfc3234fa2a60babbd26712ac0dec0d44734c019",
-        "version" : "9.16.0"
+        "revision" : "a97494b14b5ba3184b48c050d034c7534356e0ae",
+        "version" : "9.17.8"
       }
     },
     {

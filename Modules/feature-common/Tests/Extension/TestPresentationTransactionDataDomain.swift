@@ -30,6 +30,8 @@ final class TestPresentationTransactionDataDomain: EudiTest {
       "signatureQualifier": "eu_eidas_qes",
       "numSignatures": 2,
       "hashAlgorithmOID": "2.16.840.1.101.3.4.2.1",
+      "locations": ["Brussels"],
+      "transaction_data_hashes_alg": ["sha-256"],
       "documentDigests": [
         {
           "label": "Contract",
@@ -38,7 +40,8 @@ final class TestPresentationTransactionDataDomain: EudiTest {
           "href": "https://tsp.example/contract.pdf",
           "checksum": { "value": "Y2hlY2tzdW0", "algorithmOID": "2.16.840.1.101.3.4.2.3" },
           "access": { "type": "OTP", "oneTimePassword": "1234" },
-          "signed_props": [{ "attribute_name": "reason", "attribute_value": "Agreement" }]
+          "signed_props": [{ "attribute_name": "reason", "attribute_value": "Agreement" }],
+          "circumstantialData": "Branch office"
         }
       ]
     }
@@ -48,6 +51,7 @@ final class TestPresentationTransactionDataDomain: EudiTest {
     {
       "type": "https://cloudsignatureconsortium.org/2025/qes",
       "credential_ids": ["pid"],
+      "transaction_data_hashes_alg": ["sha-256"],
       "signatureRequests": [
         {
           "signatureQualifier": "eu_eidas_aes",
@@ -60,6 +64,16 @@ final class TestPresentationTransactionDataDomain: EudiTest {
           "conformance_level": "AdES-B-B",
           "signed_props": [{ "attribute_name": "commitment" }],
           "responseURI": "https://tsp.example/response"
+        },
+        {
+          "signatureQualifier": "eu_eidas_qes",
+          "signAlgo": "1.2.840.113549.1.1.11",
+          "signAlgoParams": "params",
+          "document": "QUJD",
+          "documentType": "sod",
+          "signed_envelope_property": "Detached",
+          "referenceUri": "#content",
+          "circumstantialData": "Branch"
         }
       ]
     }
@@ -85,9 +99,13 @@ final class TestPresentationTransactionDataDomain: EudiTest {
             signedProperties: [.init(name: "reason", value: "Agreement")],
             href: "https://tsp.example/contract.pdf",
             checksum: .init(value: "Y2hlY2tzdW0", algorithmOid: "2.16.840.1.101.3.4.2.3"),
-            oneTimePassword: "1234"
+            oneTimePassword: "1234",
+            circumstantialData: "Branch office",
+            accessMode: "OTP"
           )
-        ]
+        ],
+        locations: ["Brussels"],
+        transactionDataHashAlgorithms: ["sha-256"]
       )
     )
   }
@@ -106,14 +124,34 @@ final class TestPresentationTransactionDataDomain: EudiTest {
             signedProperties: [.init(name: "commitment", value: nil)],
             href: "https://tsp.example/invoice.pdf",
             checksum: .init(value: "Y2hlY2tzdW0", algorithmOid: "2.16.840.1.101.3.4.2.1"),
-            oneTimePassword: "5678"
+            oneTimePassword: "5678",
+            signatureAlgorithm: "1.2.840.10045.4.3.2",
+            accessMode: "OTP"
+          ),
+          .init(
+            label: nil,
+            signatureQualifier: "eu_eidas_qes",
+            responseUri: nil,
+            signatureFormat: nil,
+            conformanceLevel: nil,
+            signedProperties: nil,
+            href: nil,
+            checksum: nil,
+            oneTimePassword: nil,
+            signedEnvelopeProperty: "Detached",
+            referenceUri: "#content",
+            circumstantialData: "Branch",
+            signatureAlgorithm: "1.2.840.113549.1.1.11",
+            signatureAlgorithmParameters: "params",
+            inlineDocument: .init(documentType: "sod", sizeInBytes: 3)
           )
-        ]
+        ],
+        transactionDataHashAlgorithms: ["sha-256"]
       )
     )
   }
 
-  func testToPresentationTransactionDataDomain_whenQesApproval_thenMapsEveryField() throws {
+  func testToPresentationTransactionDataDomain_WhenQesApproval_ThenMapsEveryField() throws {
     // When
     let domain = try transaction(approvalJson).payload.toPresentationTransactionDataDomain()
 
@@ -121,7 +159,7 @@ final class TestPresentationTransactionDataDomain: EudiTest {
     XCTAssertEqual(domain, expectedApproval)
   }
 
-  func testToPresentationTransactionDataDomain_whenQesRequest_thenMapsTheReferencedDocument() throws {
+  func testToPresentationTransactionDataDomain_WhenQesRequest_ThenMapsTheReferencedDocument() throws {
     // When
     let domain = try transaction(requestJson).payload.toPresentationTransactionDataDomain()
 
@@ -129,7 +167,7 @@ final class TestPresentationTransactionDataDomain: EudiTest {
     XCTAssertEqual(domain, expectedRequest)
   }
 
-  func testToPresentationTransactionDataDomain_whenAnotherType_thenIsUnavailable() throws {
+  func testToPresentationTransactionDataDomain_WhenAnotherType_ThenIsUnavailable() throws {
     // When
     let domain = try transaction(customJson).payload.toPresentationTransactionDataDomain()
 
@@ -137,7 +175,7 @@ final class TestPresentationTransactionDataDomain: EudiTest {
     XCTAssertEqual(domain, .unavailable)
   }
 
-  func testTransactionDataDomains_whenTheSetCarriesTransactions_thenKeepsThemPerDocumentInOrder() throws {
+  func testTransactionDataDomains_WhenTheSetCarriesTransactions_ThenKeepsThemPerDocumentInOrder() throws {
     // Given
     let set = DisclosedDocumentSet(
       docElements: [],
@@ -153,7 +191,7 @@ final class TestPresentationTransactionDataDomain: EudiTest {
     XCTAssertEqual(domains, ["pid-document": [expectedApproval, expectedRequest]])
   }
 
-  func testTransactionDataDomains_whenTheSetHasNoTransactions_thenIsEmpty() {
+  func testTransactionDataDomains_WhenTheSetHasNoTransactions_ThenIsEmpty() {
     // Given
     let set = DisclosedDocumentSet(docElements: [], warnings: nil)
 
@@ -164,7 +202,7 @@ final class TestPresentationTransactionDataDomain: EudiTest {
     XCTAssertTrue(domains.isEmpty)
   }
 
-  func testToPresentationTransactionDataDomains_whenTheTypesAreSupported_thenReadsEachRecordedTransaction() throws {
+  func testToPresentationTransactionDataDomains_WhenTheTypesAreSupported_ThenReadsEachRecordedTransaction() throws {
     // Given
     let malformedApproval = """
       { "type": "https://cloudsignatureconsortium.org/2025/qes-approval", "credential_ids": ["pid"] }
@@ -178,7 +216,7 @@ final class TestPresentationTransactionDataDomain: EudiTest {
     XCTAssertEqual(domains, [expectedApproval, .unavailable, expectedRequest])
   }
 
-  func testToPresentationTransactionDataDomains_whenNoTypeIsSupported_thenEveryTransactionIsUnavailable() throws {
+  func testToPresentationTransactionDataDomains_WhenNoTypeIsSupported_ThenEveryTransactionIsUnavailable() throws {
     // Given
     let recorded = try recordedData([approvalJson, requestJson])
 
@@ -189,7 +227,7 @@ final class TestPresentationTransactionDataDomain: EudiTest {
     XCTAssertEqual(domains, [.unavailable, .unavailable])
   }
 
-  func testToTransactionLogDomain_whenThePresentationRecordsTransactionData_thenMapsIt() throws {
+  func testToTransactionLogDomain_WhenThePresentationRecordsTransactionData_ThenMapsIt() throws {
     // Given
     let entry = TransactionEntry.presentation(
       .init(
@@ -216,7 +254,7 @@ final class TestPresentationTransactionDataDomain: EudiTest {
     XCTAssertEqual(presentation.transactionData, [expectedApproval])
   }
 
-  func testToTransactionLogDomain_whenThePresentationRecordsNoTransactionData_thenHasNone() {
+  func testToTransactionLogDomain_WhenThePresentationRecordsNoTransactionData_ThenHasNone() {
     // Given
     let entry = TransactionEntry.presentation(
       .init(

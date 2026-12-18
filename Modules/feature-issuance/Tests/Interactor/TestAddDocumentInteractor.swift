@@ -26,10 +26,14 @@ final class TestAddDocumentInteractor: EudiTest {
   
   var interactor: AddDocumentInteractor!
   var walletKitController: MockWalletKitController!
+  var sessionController: MockSessionController!
   
   override func setUp() {
     super.setUp()
     self.walletKitController = MockWalletKitController()
+    stub(walletKitController) { mock in
+      when(mock.issuerLogoOrigins()).thenReturn(IssuerLogoOrigins(logoOriginsByIssuer: [:]))
+    }
 
     stub(walletKitController) { mock in
       when(mock.getIssuerRegistration(issuerId: any(), configIds: any())).thenReturn(
@@ -46,17 +50,24 @@ final class TestAddDocumentInteractor: EudiTest {
       )
     }
 
+    self.sessionController = MockSessionController()
+    stub(sessionController) { mock in
+      when(mock.beginExternalFlow()).thenReturn(0)
+      when(mock.endExternalFlow(startedIn: any())).thenDoNothing()
+    }
     self.interactor = AddDocumentInteractorImpl(
-      walletController: walletKitController
+      walletController: walletKitController,
+      sessionController: sessionController
     )
   }
   
   override func tearDown() {
+    self.sessionController = nil
     self.interactor = nil
     self.walletKitController = nil
   }
   
-  func testFetchScopedDocuments_whenScopedDocuments_thenReturnsSuccess() async throws {
+  func testFetchScopedDocuments_WhenScopedDocuments_ThenReturnsSuccess() async throws {
     // Given
     stubGetScopedDocumentsSuccess(with: [
       Constants.scopedDocument
@@ -77,7 +88,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testFetchScopedDocuments_whenScopedDocumentsCompare_thenReturnsSuccess() async throws {
+  func testFetchScopedDocuments_WhenScopedDocumentsCompare_ThenReturnsSuccess() async throws {
     // Given
     stubGetScopedDocumentsSuccess(with: [
       Constants.scopedDocument,
@@ -97,7 +108,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testFetchScopedDocuments_whenGetScopedDocuments_thenReturnsSuccess() async {
+  func testFetchScopedDocuments_WhenGetScopedDocuments_ThenReturnsSuccess() async {
     // Given
     stubGetScopedDocumentsSuccess(with: [
       Constants.scopedDocumentNotPid
@@ -115,7 +126,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testFetchScopedDocuments_whenGetScopedDocuments_thenReturnsFailure() async {
+  func testFetchScopedDocuments_WhenGetScopedDocuments_ThenReturnsFailure() async {
     // Given
     stubGetScopedDocumentsFailure()
     
@@ -131,7 +142,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testFetchScopedDocuments_whenOneIssuerFailsAndAnotherSucceeds_thenReturnsSuccessSilently() async throws {
+  func testFetchScopedDocuments_WhenOneIssuerFailsAndAnotherSucceeds_ThenReturnsSuccessSilently() async throws {
     // Given
     stubGetScopedDocuments(
       documents: [Constants.scopedDocument],
@@ -151,8 +162,9 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
 
-  func testFetchScopedDocuments_whenAllIssuersFailAndOneIsUntrusted_thenReturnsIssuerNotTrusted() async {
-    // Given a mix of a generic and a trust failure, the trust failure wins.
+  /// A mix of a generic and a trust failure, the trust failure wins.
+  func testFetchScopedDocuments_WhenAllIssuersFailAndOneIsUntrusted_ThenReturnsIssuerNotTrusted() async {
+    // Given
     stubGetScopedDocuments(
       documents: [],
       errors: [
@@ -174,7 +186,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
 
-  func testIssueDocument_whenIssuerRegistrationDoesNotVouch_thenBlocksAndDiscardsTheDocuments() async {
+  func testIssueDocument_WhenIssuerRegistrationDoesNotVouch_ThenBlocksAndDiscardsTheDocuments() async {
     // Given
     let issuerId = "issuer.dev"
     let configIds = ["doc"]
@@ -208,7 +220,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
 
-  func testIssueDocument_whenDefferedPendingDocument_thenReturnSuccess() async {
+  func testIssueDocument_WhenDefferedPendingDocument_ThenReturnSuccess() async {
     // Given
     let configIds = ["deferred-doc"]
     let issuerId = "issuer.dev"
@@ -238,7 +250,94 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testIssueDocument_whenIssuedDocument_thenReturnSuccess() async {
+  func testIssueDocument_WhenOneOfTheRequestedFormatsIsNotIssued_ThenNamesIt() async {
+    // Given
+    let metadata = DocMetadata(
+      credentialIssuerIdentifier: "https://issuer.dev",
+      configurationIdentifier: "pid_mdoc",
+      docType: "eu.europa.ec.eudi.pid.1",
+      display: nil,
+      issuerDisplay: nil,
+      claims: nil,
+      authorizedRequestData: nil,
+      keyOptions: nil,
+      credentialOptions: nil
+    )
+    let document = WalletStorage.Document(
+      id: "pid-id",
+      docType: "eu.europa.ec.eudi.pid.1",
+      docDataFormat: .cbor,
+      data: Data(),
+      docKeyInfo: nil,
+      createdAt: nil,
+      metadata: metadata.toData(),
+      displayName: "PID",
+      status: .issued
+    )
+    stub(walletKitController) { stub in
+      when(stub.issueDocuments(issuerId: any(), identifiers: any(), docTypeIdentifier: any()))
+        .thenReturn(IssuanceResult(documents: [document], issuerRegistration: nil))
+      when(stub.getScopedDocuments()).thenReturn(
+        ScopedDocumentsResult(
+          documents: [
+            ScopedDocument(
+              name: "PID (SD-JWT VC)",
+              issuer: "issuer.dev",
+              order: 0,
+              configId: "pid_sdjwt",
+              isPid: true,
+              docTypeIdentifier: .sdJwtPid
+            )
+          ],
+          errors: [],
+          totalIssuers: 1
+        )
+      )
+    }
+
+    // When
+    let result = await interactor.issueDocument(
+      issuerId: "issuer.dev",
+      configIds: ["pid_mdoc", "pid_sdjwt"],
+      docTypeIdentifier: .mDocPid
+    )
+
+    // Then
+    guard case .success(let ids, let notIssuedDocumentNames) = result else {
+      return XCTFail("Expected a success, got \(result)")
+    }
+    XCTAssertEqual(ids, ["pid-id"])
+    XCTAssertEqual(notIssuedDocumentNames, ["PID (SD-JWT VC)"])
+  }
+
+  func testNotIssuedConfigIds_WhenEveryReturnedDocumentNamesItsConfiguration_ThenListsTheMissingOnes() {
+    // When
+    let missingIds = AddDocumentInteractorImpl.notIssuedConfigIds(requested: ["mdoc", "sdjwt"], returned: ["mdoc"])
+    let noMissingIds = AddDocumentInteractorImpl.notIssuedConfigIds(requested: ["mdoc", "sdjwt"], returned: ["sdjwt", "mdoc"])
+
+    // Then
+    XCTAssertEqual(
+      missingIds,
+      ["sdjwt"]
+    )
+    XCTAssertEqual(
+      noMissingIds,
+      []
+    )
+  }
+
+  func testNotIssuedConfigIds_WhenAReturnedDocumentDoesNotNameItsConfiguration_ThenNamesNothing() {
+    // When
+    let missingIds = AddDocumentInteractorImpl.notIssuedConfigIds(requested: ["mdoc", "sdjwt"], returned: [nil])
+
+    // Then
+    XCTAssertEqual(
+      missingIds,
+      []
+    )
+  }
+
+  func testIssueDocument_WhenIssuedDocument_ThenReturnSuccess() async {
     // Given
     let issuerId = "issuer.dev"
     let configIds = ["deferred-doc"]
@@ -261,9 +360,12 @@ final class TestAddDocumentInteractor: EudiTest {
     default:
       XCTFail("Expected .deferredSuccess but got \(result)")
     }
+
+    verify(sessionController).beginExternalFlow()
+    verify(sessionController).endExternalFlow(startedIn: any())
   }
   
-  func testIssueDocument_whenDefferedPendingDocument_thenReturnsFailure() async {
+  func testIssueDocument_WhenDefferedPendingDocument_ThenReturnsFailure() async {
     // Given
     let configIds = ["fail-doc"]
     let issuerId = "issuer.dev"
@@ -291,7 +393,113 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testIssueDocument_whenWalletThrowsTrustError_thenReturnsIssuerNotTrusted() async {
+  func testIssueDocument_WhenCancelledDuringPresentationStart_ThenClearsAndStopsSession() async throws {
+    // Given
+    let interactor = try XCTUnwrap(interactor)
+    let presentation = RecordingDynamicIssuanceSession(walletController: walletKitController)
+    let pending = Constants.dynamicIssuancePendingDocument
+    XCTAssertNotNil(pending.authorizePresentationUrl)
+    stub(walletKitController) { mock in
+      when(mock.issueDocuments(issuerId: any(), identifiers: any(), docTypeIdentifier: any()))
+        .thenReturn(IssuanceResult(documents: [pending, Constants.defferedPendingDocument], issuerRegistration: nil))
+      when(mock.startSameDevicePresentation(deepLink: any())).then { _ in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return presentation.coordinator
+      }
+      when(mock.getScopedDocuments()).thenReturn(
+        ScopedDocumentsResult(documents: [], errors: [], totalIssuers: 1)
+      )
+    }
+
+    // When
+    let result = await Task {
+      await interactor.issueDocument(issuerId: "issuer", configIds: ["pid"], docTypeIdentifier: .mDocPid)
+    }.value
+
+    // Then
+    guard case .cancelled = result else {
+      return XCTFail("Expected cancelled issuance")
+    }
+    verify(walletKitController, never()).getScopedDocuments()
+    presentation.assertClearedAndStopped()
+  }
+
+  func testIssueDocument_WhenCancelledProcessingLaterDocument_ThenClearsAndStopsSession() async throws {
+    // Given
+    let interactor = try XCTUnwrap(interactor)
+    let presentation = RecordingDynamicIssuanceSession(walletController: walletKitController)
+    let pending = Constants.dynamicIssuancePendingDocument
+    XCTAssertNotNil(pending.authorizePresentationUrl)
+    stub(walletKitController) { mock in
+      when(mock.issueDocuments(issuerId: any(), identifiers: any(), docTypeIdentifier: any()))
+        .thenReturn(IssuanceResult(documents: [pending, Constants.defferedPendingDocument], issuerRegistration: nil))
+      when(mock.startSameDevicePresentation(deepLink: any())).thenReturn(presentation.coordinator)
+      when(mock.getScopedDocuments()).then { _ in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return ScopedDocumentsResult(documents: [], errors: [], totalIssuers: 1)
+      }
+    }
+
+    // When
+    let result = await Task {
+      await interactor.issueDocument(issuerId: "issuer", configIds: ["pid"], docTypeIdentifier: .mDocPid)
+    }.value
+
+    // Then
+    guard case .cancelled = result else {
+      return XCTFail("Expected cancelled issuance")
+    }
+    presentation.assertClearedAndStopped()
+  }
+
+  func testIssueDocument_WhenTaskIsAlreadyCancelled_ThenSkipsWalletKit() async throws {
+    // Given
+    let interactor = try XCTUnwrap(interactor)
+    stub(walletKitController) { mock in
+      when(mock.issueDocuments(issuerId: any(), identifiers: any(), docTypeIdentifier: any()))
+        .thenThrow(CancellationError())
+    }
+
+    // When
+    let result = await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return await interactor.issueDocument(
+        issuerId: "issuer",
+        configIds: ["pid"],
+        docTypeIdentifier: .mDocPid
+      )
+    }.value
+
+    // Then
+    guard case .cancelled = result else {
+      return XCTFail("Expected cancelled issuance")
+    }
+    verify(walletKitController, never()).issueDocuments(issuerId: any(), identifiers: any(), docTypeIdentifier: any())
+    verify(sessionController).endExternalFlow(startedIn: any())
+  }
+
+  func testIssueDocument_WhenWalletKitCancels_ThenReturnsCancelled() async {
+    // Given
+    stub(walletKitController) { mock in
+      when(mock.issueDocuments(issuerId: any(), identifiers: any(), docTypeIdentifier: any()))
+        .thenThrow(CancellationError())
+    }
+
+    // When
+    let result = await interactor.issueDocument(
+      issuerId: "issuer",
+      configIds: ["pid"],
+      docTypeIdentifier: .mDocPid
+    )
+
+    // Then
+    guard case .cancelled = result else {
+      return XCTFail("Expected cancelled issuance")
+    }
+    verify(sessionController).endExternalFlow(startedIn: any())
+  }
+
+  func testIssueDocument_WhenWalletThrowsTrustError_ThenReturnsIssuerNotTrusted() async {
     // Given
     let configIds = ["untrusted-doc"]
     let issuerId = "issuer.dev"
@@ -321,9 +529,12 @@ final class TestAddDocumentInteractor: EudiTest {
     default:
       XCTFail("Expected .issuerNotTrusted but got \(result)")
     }
+
+    verify(sessionController).beginExternalFlow()
+    verify(sessionController).endExternalFlow(startedIn: any())
   }
 
-  func testResumeDynamicIssuance_whenWalletThrowsTrustError_thenReturnsIssuerNotTrusted() async {
+  func testResumeDynamicIssuance_WhenWalletThrowsTrustError_ThenReturnsIssuerNotTrusted() async {
     // Given
     let pendingData = DynamicIssuancePendingData(
       pendingDoc: Constants.issuedPendingDocument,
@@ -351,7 +562,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
 
-  func testResumeDynamicIssuance_whenDefferedPending_thenReturnDefferedSuccess() async {
+  func testResumeDynamicIssuance_WhenDefferedPending_ThenReturnDefferedSuccess() async {
     // Given
     let pendingDoc = Constants.defferedPendingDocument
     
@@ -374,7 +585,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testResumeDynamicIssuance_whenIssuePending_thenReturnSuccess() async {
+  func testResumeDynamicIssuance_WhenIssuePending_ThenReturnSuccess() async {
     // Given
     let pendingDoc = Constants.issuedPendingDocument
     
@@ -398,7 +609,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testResumeDynamicIssuance_whenIssuePending_thenIssuanceFails() async {
+  func testResumeDynamicIssuance_WhenIssuePending_ThenIssuanceFails() async {
     // Given
     let pendingDoc = Constants.issuedPendingDocument
     
@@ -421,7 +632,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testResumeDynamicIssuance_whenPending_thenReturnSuccess() async {
+  func testResumeDynamicIssuance_WhenPending_ThenReturnSuccess() async {
     // Given
     let pendingDoc = Constants.pendingDocument
     
@@ -444,7 +655,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testResumeDynamicIssuance_whenReturnsNoPending_thenNoPendingDataExists() async {
+  func testResumeDynamicIssuance_WhenReturnsNoPending_ThenNoPendingDataExists() async {
     // Given
     stub(walletKitController) { stub in
       when(stub.getDynamicIssuancePendingData()
@@ -463,7 +674,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testFetchStoredDocuments_whenDocumentsExist_thenReturnsSuccess() async {
+  func testFetchStoredDocuments_WhenDocumentsExist_ThenReturnsSuccess() async {
     // Given
     let documentIds = [
       "doc-id-1",
@@ -472,8 +683,8 @@ final class TestAddDocumentInteractor: EudiTest {
     let pidDocument = Constants.createEuPidModel()
     let mdlDocument = Constants.createIsoMdlModel()
     
-    let transformedPidDocument = pidDocument.transformToDocumentUi(isSensitive: false)
-    let transformedMdlDocument = mdlDocument.transformToDocumentUi(isSensitive: false)
+    let transformedPidDocument = pidDocument.transformToDocumentUi(isSensitive: false, issuerLogoOrigins: .init(logoOriginsByIssuer: [:]))
+    let transformedMdlDocument = mdlDocument.transformToDocumentUi(isSensitive: false, issuerLogoOrigins: .init(logoOriginsByIssuer: [:]))
     
     stub(walletKitController) { stub in
       when(stub.fetchDocuments(with: equal(to: documentIds)))
@@ -494,7 +705,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testFetchStoredDocuments_whenDocumentsDoNotExist_thenReturnsFailure() async {
+  func testFetchStoredDocuments_WhenDocumentsDoNotExist_ThenReturnsFailure() async {
     // Given
     let documentIds = ["non-existent-doc"]
     
@@ -515,7 +726,7 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
-  func testFetchStoredDocuments_whenNoDocumentsReturned_thenReturnsFailure() async {
+  func testFetchStoredDocuments_WhenNoDocumentsReturned_ThenReturnsFailure() async {
     // Given
     let documentIds: [String] = []
     
@@ -536,9 +747,11 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
   
+  /// extraDocument(filterType: .mDocPid) keeps only documents whose
+  /// docTypeIdentifier matches; everything else hits the `continue` on line 64.
+  /// the .mDL doc was skipped; only PID-bucket remains
   func testFetchScopedDocuments_WhenExtraDocumentFilterTypeIsSet_ThenNonMatchingDocsFilteredOut() async {
-    // Given: extraDocument(filterType: .mDocPid) keeps only documents whose
-    // docTypeIdentifier matches; everything else hits the `continue` on line 64.
+    // Given
     let pidDoc = ScopedDocument(
       name: "PID Doc", issuer: "issuer.dev", order: 0, configId: "pid",
       isPid: true, docTypeIdentifier: .mDocPid
@@ -552,7 +765,7 @@ final class TestAddDocumentInteractor: EudiTest {
     // When
     let result = await interactor.fetchScopedDocuments(with: .extraDocument(filterType: .mDocPid))
 
-    // Then: the .mDL doc was skipped; only PID-bucket remains
+    // Then
     switch result {
     case .success(let documents):
       let allModels = documents.values.flatMap { $0 }
@@ -562,9 +775,10 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
 
+  /// walletController.issueDocuments returns an empty array, hitting
+  /// the `guard !docs.isEmpty` failure branch (lines 155-157).
   func testIssueDocument_WhenWalletReturnsEmptyDocs_ThenReturnsFailure() async {
-    // Given: walletController.issueDocuments returns an empty array, hitting
-    // the `guard !docs.isEmpty` failure branch (lines 155-157).
+    // Given
     let issuerId = "issuer.dev"
     let configIds = ["empty"]
     let identifier = DocumentTypeIdentifier(rawValue: "eu.europa.ec.eudi.pid.1")
@@ -590,10 +804,11 @@ final class TestAddDocumentInteractor: EudiTest {
     }
   }
 
+  /// A deferred doc with metadata: nil so `DocMetadata(from: doc.metadata)?
+  /// .configurationIdentifier` evaluates to nil, the guard on lines 166-168 fails,
+  /// and `error = .unableToIssueAndStore` is set before the loop continues.
   func testIssueDocument_WhenDeferredDocHasNilMetadata_ThenReturnsFailure() async {
-    // Given: a deferred doc with metadata: nil so `DocMetadata(from: doc.metadata)?
-    // .configurationIdentifier` evaluates to nil, the guard on lines 166-168 fails,
-    // and `error = .unableToIssueAndStore` is set before the loop continues.
+    // Given
     let issuerId = "issuer.dev"
     let configIds = ["deferred-orphan"]
     let identifier = DocumentTypeIdentifier(rawValue: "eu.europa.ec.eudi.pid.1")
@@ -722,6 +937,30 @@ final class TestAddDocumentInteractor: EudiTest {
     default:
       XCTFail("Expected .registrationBlocked, got \(result)")
     }
+  }
+
+  func testIssueDocument_WhenTheRegistrationLookupFails_ThenIssuanceNeverStartsAndFails() async {
+    // Given
+    stub(walletKitController) { stub in
+      when(stub.getIssuerRegistration(issuerId: any(), configIds: any())).thenThrow(WalletCoreError.unableFetchDocument)
+    }
+
+    // When
+    let result = await interactor.issueDocument(
+      issuerId: "issuer.dev",
+      configIds: ["doc"],
+      docTypeIdentifier: DocumentTypeIdentifier(rawValue: "eu.europa.ec.eudi.pid.1")
+    )
+
+    // Then
+    guard case .failure = result else {
+      return XCTFail("Expected .failure, got \(result)")
+    }
+    verify(walletKitController, never()).issueDocuments(
+      issuerId: any(),
+      identifiers: any(),
+      docTypeIdentifier: any()
+    )
   }
 }
 

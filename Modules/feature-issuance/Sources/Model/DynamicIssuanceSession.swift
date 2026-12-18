@@ -13,15 +13,22 @@
  * ANY KIND, either express or implied. See the Licence for the specific language
  * governing permissions and limitations under the Licence.
  */
-import SwiftUI
-import logic_resources
+import logic_core
 
-public extension Image {
-  init(data: Data, placeholder: Image = Theme.shared.image.photo) {
-    guard let uiImage = UIImage(data: data) else {
-      self = placeholder
-      return
-    }
-    self.init(uiImage: uiImage)
+/// The presentation started by dynamic issuance and the cleanup it needs on cancellation.
+public struct DynamicIssuanceSession: Sendable {
+
+  let coordinator: RemoteSessionCoordinator
+  private let walletController: WalletKitController
+
+  init(coordinator: RemoteSessionCoordinator, walletController: WalletKitController) {
+    self.coordinator = coordinator
+    self.walletController = walletController
+  }
+
+  /// Releases this coordinator from the holder before stopping its subscriptions.
+  func stopPresentation() async {
+    await walletController.stopRemotePresentation(coordinator)
+    coordinator.stopPresentation()
   }
 }

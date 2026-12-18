@@ -28,29 +28,26 @@ final class TestProximityInteractor: EudiTest {
   
   var interactor: ProximityInteractor!
   var walletKitController: MockWalletKitController!
+  var configUiLogic: MockConfigUiLogic!
   var presentationSessionCoordinator: MockProximitySessionCoordinator!
-  var sessionHolder: MockSessionCoordinatorHolder!
   
   override func setUp() {
     self.walletKitController = MockWalletKitController()
+    self.configUiLogic = MockConfigUiLogic(themeConfiguration: .default)
+    stub(configUiLogic) { mock in
+      when(mock.userImageClaimKeys.get).thenReturn(["portrait", "picture"])
+    }
     self.presentationSessionCoordinator = MockProximitySessionCoordinator(
       session: Constants.mockPresentationSession
     )
-    self.sessionHolder = MockSessionCoordinatorHolder()
-    
-    stub(sessionHolder) { mock in
-      when(mock.getActiveProximityCoordinator()).thenReturn(presentationSessionCoordinator)
-    }
-    
-    stub(sessionHolder) { mock in
-      when(mock.setActiveProximityCoordinator(any())).thenDoNothing()
-    }
     
     stub(presentationSessionCoordinator) { mock in
       when(mock.stopPresentation()).thenDoNothing()
       // Requests without a registration certificate: no policy, no violations.
       when(mock.relyingPartyRegistration.get).thenReturn(nil)
       when(mock.relyingPartyWarningViolations.get).thenReturn([])
+      when(mock.isRelyingPartyNotBoundToRequester.get).thenReturn(false)
+      when(mock.transactionIdentifier.get).thenReturn("transaction")
     }
 
     stub(walletKitController) { mock in
@@ -61,7 +58,9 @@ final class TestProximityInteractor: EudiTest {
           trustViolations: any(),
           overaskedClaims: any(),
           verifierName: any(),
-          verifierIsTrusted: any()
+          verifierIsTrusted: any(),
+          isNotBoundToRequester: any(),
+          transactionIdentifier: any()
         )
       ).thenReturn(
         RelyingPartyRegistration(
@@ -77,7 +76,7 @@ final class TestProximityInteractor: EudiTest {
     self.interactor = ProximityInteractorImpl(
       with: presentationSessionCoordinator,
       and: walletKitController,
-      also: sessionHolder
+      configUiLogic: configUiLogic
     )
   }
   
@@ -92,8 +91,10 @@ final class TestProximityInteractor: EudiTest {
     stub(presentationSessionCoordinator) { mock in
       when(mock.initialize()).thenDoNothing()
     }
+
     // When
     let state = await interactor.onDeviceEngagement()
+
     // Then
     switch state {
     case .success:
@@ -110,12 +111,14 @@ final class TestProximityInteractor: EudiTest {
     stub(presentationSessionCoordinator) { mock in
       when(mock.initialize()).thenThrow(expectedError)
     }
+
     // When
     let state = await interactor.onDeviceEngagement()
+
     // Then
     switch state {
     case .failure(let error):
-      XCTAssertEqual(expectedError.localizedDescription, error.localizedDescription)
+      XCTAssertEqual(error.localizedDescription, expectedError.localizedDescription)
     default:
       XCTFail("Wrong state \(state)")
     }
@@ -133,32 +136,14 @@ final class TestProximityInteractor: EudiTest {
     stub(presentationSessionCoordinator) { mock in
       when(mock.getStream()).thenReturn(stream)
     }
+
     // When
     let state = await interactor.getSessionStatePublisher()
+
     // Then
     switch state {
     case .success:
       XCTAssertTrue(true)
-    default:
-      XCTFail("Wrong state \(state)")
-    }
-  }
-  
-  func testGetSessionStatePublisher_WhenCoordinatorIsNotValid_ThenVerifyStateFailure() async {
-    // Given
-    let expectedError = RuntimeError.genericError
-    stub(sessionHolder) { mock in
-      when(mock.getActiveProximityCoordinator()).thenThrow(expectedError)
-    }
-    stub(sessionHolder) { mock in
-      when(mock.setActiveProximityCoordinator(any())).thenDoNothing()
-    }
-    // When
-    let state = await interactor.getSessionStatePublisher()
-    // Then
-    switch state {
-    case .failure(let error):
-      XCTAssertEqual(error.localizedDescription, expectedError.localizedDescription)
     default:
       XCTFail("Wrong state \(state)")
     }
@@ -167,6 +152,7 @@ final class TestProximityInteractor: EudiTest {
   func testGetCoordinator_WhenCoordinatorIsValid_ThenVerifyStateSuccess() async {
     // When
     let state = await interactor.getCoordinator()
+
     // Then
     switch state {
     case .success:
@@ -176,29 +162,24 @@ final class TestProximityInteractor: EudiTest {
     }
   }
   
-  func testGetCoordinator_WhenCoordinatorIsNotValid_ThenVerifyStateSuccess() async {
-    // Given
-    let expectedError = RuntimeError.genericError
-    stub(sessionHolder) { mock in
-      when(mock.getActiveProximityCoordinator()).thenThrow(expectedError)
-    }
+  func testGetCoordinator_WhenBuilt_ThenReturnsTheCoordinatorOfItsRoute() async {
     // When
     let state = await interactor.getCoordinator()
+
     // Then
-    switch state {
-    case .failure(let error):
-      XCTAssertEqual(error.localizedDescription, expectedError.localizedDescription)
-    default:
-      XCTFail("Wrong state \(state)")
+    guard case .success(let coordinator) = state else {
+      return XCTFail("Wrong state \(state)")
     }
+    XCTAssertTrue(coordinator as AnyObject === presentationSessionCoordinator)
   }
-  
+
   func testOnQRGeneration_WhenCoordinatorStartQrEngagementReturnsValidData_ThenVerifySuccessAndImage() async throws {
     // Given
     let expectedImage = try XCTUnwrap(UIImage(systemName: "qrcode"))
     stub(presentationSessionCoordinator) { mock in
       when(mock.startQrEngagement()).thenReturn(expectedImage)
     }
+
     // When
     let state = await interactor.onQRGeneration()
     
@@ -207,7 +188,7 @@ final class TestProximityInteractor: EudiTest {
     case .success(let image):
       let imageData = try XCTUnwrap(image.pngData())
       let expectedImageData = try XCTUnwrap(expectedImage.pngData())
-      XCTAssertEqual(expectedImageData.count, imageData.count)
+      XCTAssertEqual(imageData.count, expectedImageData.count)
     default:
       XCTFail("Wrong state \(state)")
     }
@@ -221,6 +202,7 @@ final class TestProximityInteractor: EudiTest {
     stub(presentationSessionCoordinator) { mock in
       when(mock.startQrEngagement()).thenThrow(expectedError)
     }
+
     // When
     let state = await interactor.onQRGeneration()
     
@@ -244,6 +226,7 @@ final class TestProximityInteractor: EudiTest {
     stub(presentationSessionCoordinator) { mock in
       when(mock.startQrEngagement()).thenThrow(expectedError)
     }
+
     // When
     let state = await interactor.onQRGeneration()
     
@@ -260,17 +243,85 @@ final class TestProximityInteractor: EudiTest {
     verify(presentationSessionCoordinator).startQrEngagement()
   }
   
-  func testStopPresentation_WhenWalletKitControllerStopPresenation_ThenVerifyWalletKitControllerStopPresentation() async {
+  func testStopPresentation_WhenInteractorMethodCalled_ThenStopsOnlyItsOwnSession() async {
     // Given
+    let ownSession = presentationSessionCoordinator!
     stub(walletKitController) { mock in
-      when(mock.stopPresentation()).thenDoNothing()
+      when(mock.stopProximityPresentation(any())).thenDoNothing()
     }
+
     // When
     await interactor.stopPresentation()
+
     // Then
-    verify(walletKitController).stopPresentation()
+    verify(walletKitController).stopProximityPresentation(ParameterMatcher { $0 === ownSession })
+    verify(walletKitController, never()).stopPresentation()
+    verify(presentationSessionCoordinator).stopPresentation()
+  }
+
+  func testStopPresentationOnceTheReaderLeaves_WhenTheReaderLeaves_ThenStopsThePresentationWithoutWaitingForTheTimeout() async {
+    // Given
+    let ownSession = presentationSessionCoordinator!
+    stub(presentationSessionCoordinator) { mock in
+      when(mock.waitForReaderDisconnect()).thenReturn(true)
+    }
+    stub(walletKitController) { mock in
+      when(mock.stopProximityPresentation(any())).thenDoNothing()
+    }
+    let interactor = makeInteractor(with: ownSession, readerLeaveTimeout: 60)
+    let start = Date()
+
+    // When
+    await interactor.stopPresentationOnceTheReaderLeaves()
+
+    // Then
+    XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    verify(walletKitController).stopProximityPresentation(ParameterMatcher { $0 === ownSession })
+    verify(presentationSessionCoordinator).stopPresentation()
+  }
+
+  func testStopPresentationOnceTheReaderLeaves_WhenTheReaderHasNotLeftYet_ThenTheSessionStaysOpen() async throws {
+    // Given
+    let session = ReaderStaysCoordinator(session: Constants.mockPresentationSession)
+    stub(session) { mock in
+      when(mock.stopPresentation()).thenDoNothing()
+    }
+    stub(walletKitController) { mock in
+      when(mock.stopProximityPresentation(any())).thenDoNothing()
+    }
+    let interactor = makeInteractor(with: session, readerLeaveTimeout: 60)
+
+    // When
+    let waiting = Task { await interactor.stopPresentationOnceTheReaderLeaves() }
+    try await Task.sleep(seconds: 0.3)
+
+    // Then
+    verify(walletKitController, never()).stopProximityPresentation(any())
+    verify(session, never()).stopPresentation()
+    waiting.cancel()
+    await waiting.value
+  }
+
+  func testStopPresentationOnceTheReaderLeaves_WhenTheReaderNeverLeaves_ThenStopsThePresentationAfterTheTimeout() async {
+    // Given
+    let session = ReaderStaysCoordinator(session: Constants.mockPresentationSession)
+    stub(session) { mock in
+      when(mock.stopPresentation()).thenDoNothing()
+    }
+    stub(walletKitController) { mock in
+      when(mock.stopProximityPresentation(any())).thenDoNothing()
+    }
+    let interactor = makeInteractor(with: session, readerLeaveTimeout: 0.2)
+
+    // When
+    await interactor.stopPresentationOnceTheReaderLeaves()
+
+    // Then
+    verify(walletKitController).stopProximityPresentation(ParameterMatcher { $0 === session })
+    verify(session).stopPresentation()
   }
   
+  /// Proximity carries no registration certificate
   func testOnRequestReceived_WhenCoordinatorRequestReceivedReturnsSuccess_ThenVerifySuccessState() async {
     
     // Given
@@ -282,32 +333,7 @@ final class TestProximityInteractor: EudiTest {
       when(mock.requestReceived()).thenReturn(request)
     }
     
-    stub(walletKitController) { mock in
-      when(
-        mock.parseDocClaim(
-          docId: any(),
-          groupId: any(),
-          docClaim: any(),
-          type: any(),
-          parser: any()
-        )
-      ).thenReturn(
-       [
-        .primitive(
-          id: Constants.randomIdentifier,
-          title: "elementIdentifier",
-          documentId: Constants.isoMdlModelId,
-          nameSpace: "nameSpace",
-          path: ["elementIdentifier"],
-          type: .mdoc,
-          value: .string("value"),
-          status: .available(isRequired: false)
-        )
-       ]
-      )
-    }
-    
-    stubFetchRevokedDocuments(with: [])
+    stubRevokedDocumentStatuses(with: [])
     
     // When
     let state = await interactor.onRequestReceived()
@@ -315,17 +341,173 @@ final class TestProximityInteractor: EudiTest {
     // Then
     switch state {
     case .success(let uimodels, let relyingParty, let dataRequestInfo, let isTrusted, let registration):
-      XCTAssertEqual(uimodels, expectedUiModels)
+      XCTAssertEqual(uimodels, [RequestCombinationUiModel(documents: expectedUiModels)])
       XCTAssertEqual(relyingParty, request.relyingParty)
       XCTAssertEqual(dataRequestInfo, request.dataRequestInfo)
       XCTAssertEqual(isTrusted, request.isTrusted)
-      // proximity carries no registration certificate
+      XCTAssertEqual(registration.registration, .notSupported)
+    default:
+      XCTFail("Wrong state \(state)")
+    }
+  }
+
+  func testOnRequestReceived_WhenThePortraitIsRequested_ThenItsRowIsMarkedAsAPictureOfTheHolder() async {
+    // Given
+    let request = Constants.mockPresentationRequest
+    let element: (String) -> MsoMdocElement = { name in
+      .init(
+        elementIdentifier: name,
+        isOptional: false,
+        stringValue: "value",
+        docClaim: .init(name: name, dataValue: .string("value"), stringValue: "value"),
+        isValid: true
+      )
+    }
+    let portraitRequest = PresentationRequest(
+      itemSets: [
+        [
+          .msoMdoc(
+            .init(
+              docId: Constants.isoMdlModelId,
+              docType: Constants.isoMdlDocType,
+              displayName: Constants.isoMdlName,
+              nameSpacedElements: [.init(nameSpace: "nameSpace", elements: [element("portrait"), element("family_name")])]
+            )
+          )
+        ]
+      ],
+      relyingParty: request.relyingParty,
+      dataRequestInfo: request.dataRequestInfo,
+      isTrusted: request.isTrusted,
+      overaskedClaims: request.overaskedClaims,
+      transactionDataSets: [],
+      requestNames: [],
+      credentialQueries: []
+    )
+    stub(presentationSessionCoordinator) { mock in
+      when(mock.requestReceived()).thenReturn(portraitRequest)
+    }
+    stubRevokedDocumentStatuses(with: [])
+
+    // When
+    let state = await interactor.onRequestReceived()
+
+    // Then
+    guard case .success(let combinations, _, _, _, _) = state else {
+      return XCTFail("Wrong state \(state)")
+    }
+    let document = combinations.first?.documents.first
+    let portraitIds = Set(
+      document?.section.listItems.compactMap { item -> String? in
+        guard case .primitive(let id, _, _, _, let path, _, _, _)? = item.domainModel, path.last == "portrait" else {
+          return nil
+        }
+        return id
+      } ?? []
+    )
+    XCTAssertEqual(portraitIds.count, 1)
+    XCTAssertEqual(document?.userImageItemIds, portraitIds)
+  }
+
+  func testOnRequestReceived_WhenTwoDocumentSetsSatisfyTheRequest_ThenOffersBoth() async {
+    // Given
+    let single = Self.mockPresentationRequest
+    let request = PresentationRequest(
+      itemSets: single.itemSets + single.itemSets,
+      relyingParty: single.relyingParty,
+      dataRequestInfo: single.dataRequestInfo,
+      isTrusted: single.isTrusted,
+      overaskedClaims: single.overaskedClaims,
+      transactionDataSets: single.transactionDataSets,
+      requestNames: single.requestNames + single.requestNames,
+      credentialQueries: []
+    )
+
+    let expectedUiModels = Self.mockUiModels()
+
+    stub(presentationSessionCoordinator) { mock in
+      when(mock.requestReceived()).thenReturn(request)
+    }
+
+    stubRevokedDocumentStatuses(with: [])
+
+    // When
+    let state = await interactor.onRequestReceived()
+
+    // Then
+    switch state {
+    case .success(let uimodels, let relyingParty, let dataRequestInfo, let isTrusted, let registration):
+      XCTAssertEqual(uimodels, [RequestCombinationUiModel(documents: expectedUiModels), RequestCombinationUiModel(documents: expectedUiModels)])
+      XCTAssertEqual(relyingParty, request.relyingParty)
+      XCTAssertEqual(dataRequestInfo, request.dataRequestInfo)
+      XCTAssertEqual(isTrusted, request.isTrusted)
       XCTAssertEqual(registration.registration, .notSupported)
     default:
       XCTFail("Wrong state \(state)")
     }
   }
   
+  func testOnRequestReceived_WhenReaderIsNotAuthenticated_ThenStateIsUntrusted() async {
+    // Given
+    let trusted = Self.mockPresentationRequest
+    let request = PresentationRequest(
+      itemSets: trusted.itemSets,
+      relyingParty: "Self-signed reader",
+      dataRequestInfo: trusted.dataRequestInfo,
+      isTrusted: false,
+      overaskedClaims: trusted.overaskedClaims,
+      transactionDataSets: trusted.transactionDataSets,
+      requestNames: trusted.requestNames,
+      credentialQueries: []
+    )
+    stub(presentationSessionCoordinator) { mock in
+      when(mock.requestReceived()).thenReturn(request)
+    }
+    stub(walletKitController) { mock in
+      when(
+        mock.getVerifierRegistration(
+          policy: any(),
+          trustViolations: any(),
+          overaskedClaims: any(),
+          verifierName: any(),
+          verifierIsTrusted: equal(to: false),
+          isNotBoundToRequester: any(),
+          transactionIdentifier: any()
+        )
+      ).thenReturn(
+        RelyingPartyRegistration(
+          name: "Self-signed reader",
+          uniqueId: nil,
+          isVerified: false,
+          logoUrl: nil,
+          registration: .notSupported
+        )
+      )
+    }
+    stubRevokedDocumentStatuses(with: [])
+
+    // When
+    let state = await interactor.onRequestReceived()
+
+    // Then
+    switch state {
+    case .success(_, let relyingParty, _, let isTrusted, _):
+      XCTAssertEqual(relyingParty, "Self-signed reader")
+      XCTAssertFalse(isTrusted)
+    default:
+      XCTFail("Wrong state \(state)")
+    }
+    verify(walletKitController).getVerifierRegistration(
+      policy: any(),
+      trustViolations: any(),
+      overaskedClaims: any(),
+      verifierName: any(),
+      verifierIsTrusted: equal(to: false),
+      isNotBoundToRequester: any(),
+      transactionIdentifier: any()
+    )
+  }
+
   func testOnRequestReceived_WhenCoordinatorRequestReceivedThrowsError_ThenVerifyFailureState() async {
     // Given
     let expectedError = PresentationSessionError.conversionToRequestItemModel
@@ -334,7 +516,7 @@ final class TestProximityInteractor: EudiTest {
       when(mock.requestReceived()).thenThrow(expectedError)
     }
 
-    stubFetchRevokedDocuments(with: [])
+    stubRevokedDocumentStatuses(with: [])
 
     // When
     let state = await interactor.onRequestReceived()
@@ -358,7 +540,7 @@ final class TestProximityInteractor: EudiTest {
         .thenThrow(WalletError(description: "reader not trusted", code: .trustError))
     }
 
-    stubFetchRevokedDocuments(with: [])
+    stubRevokedDocumentStatuses(with: [])
 
     // When
     let state = await interactor.onRequestReceived()
@@ -410,7 +592,7 @@ final class TestProximityInteractor: EudiTest {
     }
   }
   
-  func testOnSendResponse_WhenCoordinatorPresentationStateIsResponseToSend_ThenverifySuccessState() async {
+  func testOnSendResponse_WhenCoordinatorPresentationStateIsResponseToSend_ThenVerifySuccessState() async {
     // Given
     let presetationState: PresentationState = .responseToSend(Self.mockRequestItems)
     
@@ -466,19 +648,14 @@ final class TestProximityInteractor: EudiTest {
     verify(presentationSessionCoordinator).getState()
   }
   
-  func testOnSendResponse_WhenCoordinatorPresentationStateIsResponseToSendAndSendResponseThrowsError_ThenVerifyFailureState() async {
+  func testOnSendResponse_WhenTheBluetoothSendThrows_ThenReturnsSendFailed() async {
     // Given
     let presetationState: PresentationState = .responseToSend(Self.mockRequestItems)
     let expectedError = RuntimeError.genericError
     
     stub(presentationSessionCoordinator) { mock in
       when(mock.getState()).thenReturn(presetationState)
-    }
-    
-    stub(sessionHolder) { mock in
-      when(
-        mock.getActiveProximityCoordinator()
-      ).thenThrow(expectedError)
+      when(mock.sendResponse(response: any())).thenThrow(PresentationSessionError.proximitySendFailed(expectedError))
     }
     
     // When
@@ -486,67 +663,29 @@ final class TestProximityInteractor: EudiTest {
     
     // Then
     switch state {
-    case .failure(let error):
-      XCTAssertEqual(error.localizedDescription, PresentationSessionError.invalidState.localizedDescription)
+    case .sendFailed(let error):
+      XCTAssertEqual(error.localizedDescription, expectedError.localizedDescription)
     default:
       XCTFail("Wrong state \(state)")
     }
     
-    verify(presentationSessionCoordinator, times(0)).getState()
-    verify(presentationSessionCoordinator, times(0)).sendResponse(response: any())
+    verify(presentationSessionCoordinator).sendResponse(response: any())
   }
 
-  func testOnResponsePrepare_WhenGetActiveProximityCoordinatorThrowsError_ThenVerifyFailureState() async {
+  func testOnSendResponse_WhenTheCoordinatorThrowsAnOrdinaryError_ThenReturnsFailure() async {
     // Given
-    let expectedError = RuntimeError.genericError
-    let validRequestItems = Self.mockUiModels()
-
-    stub(sessionHolder) { mock in
-      when(mock.getActiveProximityCoordinator()).thenThrow(expectedError)
-    }
-
-    // When
-    let state = await interactor.onResponsePrepare(requestItems: validRequestItems)
-
-    // Then
-    switch state {
-    case .failure(let error):
-      XCTAssertEqual(error.localizedDescription, expectedError.localizedDescription)
-    default:
-      XCTFail("Expected failure state, got \(state)")
-    }
-  }
-
-  func testOnSendResponse_WhenGetActiveProximityCoordinatorThrowsError_ThenVerifyFailureState() async {
-    // Given
-    let presetationState: PresentationState = .responseToSend(Self.mockRequestItems)
-    let expectedError = PresentationSessionError.invalidState
-
-    stub(sessionHolder) { mock in
-      when(
-        mock.getActiveProximityCoordinator()
-      )
-      .thenReturn(presentationSessionCoordinator)
-      .thenThrow(expectedError)
-    }
-
+    let error = RuntimeError.genericError
     stub(presentationSessionCoordinator) { mock in
-      when(mock.getState()).thenReturn(presetationState)
+      when(mock.getState()).thenReturn(.responseToSend(Self.mockRequestItems))
+      when(mock.sendResponse(response: any())).thenThrow(error)
     }
 
     // When
     let state = await interactor.onSendResponse()
 
     // Then
-    switch state {
-    case .failure(let error):
-      XCTAssertEqual(
-        error.localizedDescription,
-        expectedError.localizedDescription
-      )
-    default:
-      XCTFail("Expected failure state, got \(state)")
-    }
+    guard case .failure(let failure) = state else { return XCTFail("Expected an ordinary failure") }
+    XCTAssertEqual(failure.localizedDescription, error.localizedDescription)
   }
 
   func testOnRequestReceived_WhenAllDocumentsAreRevoked_ThenVerifySuccessWithNoItems() async {
@@ -558,7 +697,7 @@ final class TestProximityInteractor: EudiTest {
       when(mock.requestReceived()).thenReturn(mockResponse)
     }
     stub(walletKitController) { mock in
-      when(mock.fetchRevokedDocuments()).thenReturn(revokedDocIds)
+      when(mock.fetchRevokedDocumentStatuses()).thenReturn(Self.statuses(revokedDocIds, as: .revoked))
     }
 
     // When
@@ -573,41 +712,13 @@ final class TestProximityInteractor: EudiTest {
     }
   }
 
-  func testOnRequestReceived_WhenFetchRevokedDocumentsThrowsAndItemsNotEmpty_ThenVerifySuccessState() async {
+  func testOnRequestReceived_WhenTheRevocationRecordsCannotBeRead_ThenFails() async {
     // Given
-    let mockResponse = Self.mockPresentationRequest
-
     stub(presentationSessionCoordinator) { mock in
-      when(mock.requestReceived()).thenReturn(mockResponse)
+      when(mock.requestReceived()).thenReturn(Self.mockPresentationRequest)
     }
-
     stub(walletKitController) { mock in
-      when(mock.fetchRevokedDocuments()).thenThrow(RuntimeError.genericError)
-    }
-
-    stub(walletKitController) { mock in
-      when(
-        mock.parseDocClaim(
-          docId: any(),
-          groupId: any(),
-          docClaim: any(),
-          type: any(),
-          parser: any()
-        )
-      ).thenReturn(
-       [
-        .primitive(
-          id: Constants.randomIdentifier,
-          title: "elementIdentifier",
-          documentId: Constants.isoMdlModelId,
-          nameSpace: "nameSpace",
-          path: ["elementIdentifier"],
-          type: .mdoc,
-          value: .string("value"),
-          status: .available(isRequired: false)
-        )
-       ]
-      )
+      when(mock.fetchRevokedDocumentStatuses()).thenThrow(RuntimeError.genericError)
     }
 
     // When
@@ -615,10 +726,32 @@ final class TestProximityInteractor: EudiTest {
 
     // Then
     switch state {
-    case .success:
-      XCTAssertTrue(true)
+    case .failure:
+      break
     default:
-      XCTFail("Expected success state, got \(state)")
+      XCTFail("Expected failure state, got \(state)")
+    }
+  }
+
+  func testOnRequestReceived_WhenTheDocumentIsSuspendedOrUnrecognised_ThenItIsLeftOut() async {
+    // Given
+    let docIds = Self.mockPresentationRequest.itemSets.flatMap { $0 }.map(\.docId)
+    stub(presentationSessionCoordinator) { mock in
+      when(mock.requestReceived()).thenReturn(Self.mockPresentationRequest)
+    }
+
+    // Then
+    for status in [DocumentRevocationStatus.suspended, .unrecognised] {
+      stubRevokedDocumentStatuses(with: docIds, as: status)
+
+      let state = await interactor.onRequestReceived()
+
+      switch state {
+      case .success(let items, _, _, _, _):
+        XCTAssertTrue(items.isEmpty, "\(status)")
+      default:
+        XCTFail("Expected success state for \(status), got \(state)")
+      }
     }
   }
 }
@@ -673,9 +806,35 @@ private extension TestProximityInteractor {
     ]
   ]
   
-  func stubFetchRevokedDocuments(with revokedDocuments: [String]) {
+  func stubRevokedDocumentStatuses(with documentIds: [String], as status: DocumentRevocationStatus = .revoked) {
     stub(walletKitController) { mock in
-      when(mock.fetchRevokedDocuments()).thenReturn(revokedDocuments)
+      when(mock.fetchRevokedDocumentStatuses()).thenReturn(Self.statuses(documentIds, as: status))
     }
+  }
+
+  static func statuses(_ documentIds: [String], as status: DocumentRevocationStatus) -> [String: DocumentRevocationStatus] {
+    Dictionary(documentIds.map { ($0, status) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  func makeInteractor(
+    with coordinator: ProximitySessionCoordinator,
+    readerLeaveTimeout: TimeInterval
+  ) -> ProximityInteractor {
+    ProximityInteractorImpl(
+      with: coordinator,
+      and: walletKitController,
+      configUiLogic: configUiLogic,
+      readerLeaveTimeout: readerLeaveTimeout
+    )
+  }
+}
+
+private final class ReaderStaysCoordinator: MockProximitySessionCoordinator, @unchecked Sendable {
+
+  override func waitForReaderDisconnect() async -> Bool {
+    while !Task.isCancelled {
+      try? await Task.sleep(seconds: 0.01)
+    }
+    return false
   }
 }

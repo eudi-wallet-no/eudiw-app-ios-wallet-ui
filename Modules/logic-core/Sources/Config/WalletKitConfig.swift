@@ -29,6 +29,12 @@ protocol WalletKitConfig: Sendable {
    * proof policy: only attested proofs (`attestation`, or `jwt` with key attestation) are sent.
    * Set it to `true` only for an issuer that does not support key attestation and requires a plain
    * JWT proof; the proof is then bound to a key without wallet attestation, using ES256/ES384/ES512.
+   *
+   * `encryptionSupportConfig` is set per issuer and keeps wallet-kit's default: with
+   * `credentialResponseEncryptionPolicy` `.supported`, the credential request and response are
+   * encrypted whenever the issuer's metadata advertises encryption, and sent in plain JSON over TLS
+   * otherwise. Set it to `.required` to refuse an issuer that does not support encryption.
+   * `ecConfig`, `rsaConfig` and `supportedEncryptionMethods` restrict the key types and methods used.
    */
   var issuersConfig: [String: VciConfig] { get }
 
@@ -59,6 +65,14 @@ protocol WalletKitConfig: Sendable {
   /**
    * Trust configuration: ETSI LoTE (List of Trusted Entities) trust sources,
    * verification-context mappings and trust policies used for reader / issuer validation.
+   *
+   * `revocationPolicy` is set on both trust sources, so that a library default does not change it:
+   * `.disabled` for the development trust lists, `.ocspOnly` for the static fallback. Choose a
+   * policy for production; see GO_LIVE Trust Store.
+   *
+   * The ETSI source's `loteSignerTrustAnchors` authenticate the lists' signer: a list whose signing
+   * certificate is not one of them and does not chain to one of them is rejected, and with none every
+   * list is rejected.
    */
   var trustConfiguration: TrustConfiguration { get }
 
@@ -72,10 +86,10 @@ protocol WalletKitConfig: Sendable {
    */
   var keyOptions: KeyOptions? { get }
 
-  /**
-   * The name of the file to be created to store logs
-   */
-  var logFileName: String { get }
+  /// The name of the file wallet-kit stores its logs in, written only by debug builds, as the Android wallet's release
+  /// builds write no log file: wallet-kit logs issuance and presentation details to it, such as authorization request
+  /// URLs, deferred-issuance transaction identifiers and each presentation's session transcript and nonce.
+  var logFileName: String? { get }
 
   /**
    * Document categories
@@ -91,6 +105,13 @@ protocol WalletKitConfig: Sendable {
    * The interval (in seconds) at which revocations are checked.
    */
   var revocationIntervalSeconds: TimeInterval { get }
+
+  /// How long the factory reset waits for a background check under way to finish before it gives up without
+  /// deleting anything, as the Android wallet's `workerStopTimeout`.
+  var workerStopTimeoutSeconds: TimeInterval { get }
+
+  /// When deferred credentials are requested again.
+  var deferredIssuanceConfig: DeferredIssuanceConfig { get }
 
   /**
    * Configuration for document issuance, including default rules and specific overrides.
@@ -160,7 +181,8 @@ struct WalletKitConfigImpl: WalletKitConfig {
               allowPlainJwtProof: false,
               requireDpop: true,
               issuerMetadataPolicy: trustConfiguration.issuerMetadataPolicy,
-              validateRegistrationCertificate: validateIssuerRegistrationCertificate
+              validateRegistrationCertificate: validateIssuerRegistrationCertificate,
+              encryptionSupportConfig: .init(credentialResponseEncryptionPolicy: .supported)
             ),
             order: 1
           ),
@@ -181,9 +203,11 @@ struct WalletKitConfigImpl: WalletKitConfig {
               allowPlainJwtProof: false,
               requireDpop: true,
               issuerMetadataPolicy: trustConfiguration.issuerMetadataPolicy,
-              validateRegistrationCertificate: validateIssuerRegistrationCertificate
+              validateRegistrationCertificate: validateIssuerRegistrationCertificate,
+              encryptionSupportConfig: .init(credentialResponseEncryptionPolicy: .supported)
             ),
-            order: 0
+            order: 0,
+            logoOrigins: ["https://eudiw.dev"]
           )
            */
         ]
@@ -204,7 +228,8 @@ struct WalletKitConfigImpl: WalletKitConfig {
               allowPlainJwtProof: false,
               requireDpop: true,
               issuerMetadataPolicy: trustConfiguration.issuerMetadataPolicy,
-              validateRegistrationCertificate: validateIssuerRegistrationCertificate
+              validateRegistrationCertificate: validateIssuerRegistrationCertificate,
+              encryptionSupportConfig: .init(credentialResponseEncryptionPolicy: .supported)
             ),
             order: 1
           ),/*
@@ -224,9 +249,11 @@ struct WalletKitConfigImpl: WalletKitConfig {
               allowPlainJwtProof: false,
               requireDpop: true,
               issuerMetadataPolicy: trustConfiguration.issuerMetadataPolicy,
-              validateRegistrationCertificate: validateIssuerRegistrationCertificate
+              validateRegistrationCertificate: validateIssuerRegistrationCertificate,
+              encryptionSupportConfig: .init(credentialResponseEncryptionPolicy: .supported)
             ),
-            order: 0
+            order: 0,
+            logoOrigins: ["https://eudiw.dev"]
           )
           */
         ]
@@ -296,20 +323,24 @@ struct WalletKitConfigImpl: WalletKitConfig {
       trustSource: .etsi(
         EtsiTrustSource(
           loteLocations: loteLocations,
+          loteSignerTrustAnchors: loteSignerTrustAnchors,
           contextTypeMappings: classifications,
-          isRevocationEnabled: false
+          revocationPolicy: .disabled
         )
       ),
-      fallbackTrustSource: .staticList(  // Fallback to trust our bundled Norwegian eidas2sandkasse root CAs.
-        StaticListTrustSource(rootCertificates: staticRootCertificates)
+      fallbackTrustSource: .staticList(
+        StaticListTrustSource(
+          rootCertificates: staticRootCertificates,
+          revocationPolicy: .ocspOnly
+        )
       ),
-      defaultPolicy: .warning,
+      defaultPolicy: .enforce,
       docTypePolicies: [
         DocumentTypeIdentifier.mDocPid.rawValue: .warning,
         DocumentTypeIdentifier.sdJwtPid.rawValue: .warning
       ],
-      requireSignedMetadata: false,
-      statusTrustPolicy: .warning,
+      requireSignedMetadata: true,
+      statusTrustPolicy: .enforce,
       readerTrustPolicy: .enforce,
       wrprcVpTrustPolicy: .warning,
       wrprcVciTrustPolicy: .warning
@@ -334,9 +365,24 @@ struct WalletKitConfigImpl: WalletKitConfig {
     return certificates.compactMap { loadCertificate($0) }
   }
 
-  var logFileName: String {
-    return "eudi-ios-wallet-logs"
+  /// The certificates that authenticate the signer of the trusted lists that `trustConfiguration` fetches.
+  /// The development lists are signed under `pidissuerca02_eu`; use your scheme operator's list-signing
+  /// certificate in production (see GO_LIVE Trust Store).
+  var loteSignerTrustAnchors: [Data] {
+    ["pidissuerca02_eu"].compactMap { loadCertificate($0) }
   }
+
+  var logFileName: String? {
+    Self.logFileName(for: configLogic.appBuildType)
+  }
+
+  /// The log file's name for `buildType`: debug builds only.
+  static func logFileName(for buildType: AppBuildType) -> String? {
+    buildType == .DEBUG ? debugLogFileName : nil
+  }
+
+  /// The log file's name in debug builds; a release build deletes a file of this name that an earlier build left.
+  static let debugLogFileName = "eudi-ios-wallet-logs"
 
   var documentsCategories: DocumentCategories {
     [
@@ -365,7 +411,8 @@ struct WalletKitConfigImpl: WalletKitConfig {
         .other(formatType: "eu.europa.ec.eudi.hiid.1"),
         .other(formatType: "urn:eu.europa.ec.eudi:hiid:1"),
         .other(formatType: "eu.europa.ec.eudi.ehic.1"),
-        .other(formatType: "urn:eu.europa.ec.eudi:ehic:1")
+        .other(formatType: "urn:eu.europa.ec.eudi:ehic:1"),
+        .other(formatType: "urn:eudi:ehic:1")
       ],
       .SocialSecurity: [
         .other(formatType: "eu.europa.ec.eudi.pda1.1"),
@@ -388,7 +435,15 @@ struct WalletKitConfigImpl: WalletKitConfig {
   }
 
   var revocationIntervalSeconds: TimeInterval {
-    300
+    10
+  }
+
+  var workerStopTimeoutSeconds: TimeInterval {
+    30
+  }
+
+  var deferredIssuanceConfig: DeferredIssuanceConfig {
+    DeferredIssuanceConfig(initialPollingDelaySeconds: 5, failureRetryDelaySeconds: 30)
   }
 
   var documentIssuanceConfig: DocumentIssuanceConfig {

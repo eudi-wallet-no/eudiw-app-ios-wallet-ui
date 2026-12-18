@@ -13,15 +13,11 @@
  * ANY KIND, either express or implied. See the Licence for the specific language
  * governing permissions and limitations under the Licence.
  */
-@testable import logic_api
-@testable import logic_test
+import Foundation
 
-final class BaseTests: EudiTest {
-    func testExample() throws {
-        // XCTest Documentation
-        // https://developer.apple.com/documentation/xctest
-
-        // Defining Test Cases and Test Methods
-        // https://developer.apple.com/documentation/xctest/defining_test_cases_and_test_methods
-    }
+extension Notification.Name {
+  /// Posted by WalletKitController after adding an entry, so an idle deferred work manager picks it up.
+  static let deferredIssuanceEntered = Notification.Name("DeferredIssuanceEntered")
+  /// Posted when the wallet is unlocked and in front again, so the deferred requests go on.
+  static let walletSessionBecameActive = Notification.Name("WalletSessionBecameActive")
 }

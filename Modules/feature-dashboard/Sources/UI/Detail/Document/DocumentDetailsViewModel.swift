@@ -82,7 +82,7 @@ final class DocumentDetailsViewModel<Router: RouterHost>: ViewModel<Router, Docu
     ):
       self.setState {
         $0.copy(
-          document: document,
+          document: document.copy(documentFields: document.toggleVisibility(isVisible: isVisible)),
           isLoading: false,
           documentFieldsCount: document.documentFields.count,
           isBookmarked: isBookmarked,
@@ -135,6 +135,10 @@ final class DocumentDetailsViewModel<Router: RouterHost>: ViewModel<Router, Docu
       case .issuerNotTrusted:
         setState { $0.copy(isLoading: false).copy(error: nil) }
         isTrustBlockedAlertShowing = true
+      case .documentBlocked:
+        self.onReIssueBlocked()
+      case .reIssuanceTypeChanged:
+        self.onReIssueTypeChanged()
       case .failure(let error):
         self.setState {
           $0.copy(
@@ -148,6 +152,42 @@ final class DocumentDetailsViewModel<Router: RouterHost>: ViewModel<Router, Docu
         }
       }
     }
+  }
+
+  /// Shows the refusal with no retry, which would only repeat it, and reloads the details when it is closed,
+  /// so the card shows the block, as the Android wallet does.
+  private func onReIssueBlocked() {
+    setState {
+      $0.copy(
+        isLoading: false,
+        error: .init(
+          description: .documentDetailsReIssueBlockedText,
+          cancelAction: self.onReIssueBlockedClosed(),
+          action: nil
+        )
+      )
+    }
+  }
+
+  /// Shows the refusal of a re-issue whose type the issuer no longer offers. Closing it only dismisses the message,
+  /// as the document itself did not change.
+  private func onReIssueTypeChanged() {
+    setState {
+      $0.copy(
+        isLoading: false,
+        error: .init(
+          description: .documentDetailsReIssueTypeChangedText,
+          cancelAction: self.setState { $0.copy(error: nil) },
+          action: nil
+        )
+      )
+    }
+  }
+
+  /// Closes the refusal of a blocked document's re-issue and reads the document again, so its state is current.
+  private func onReIssueBlockedClosed() {
+    setState { $0.copy(error: nil) }
+    Task { await fetchDocumentDetails() }
   }
 
   func saveBookmark(_ identifier: String) {

@@ -21,23 +21,34 @@ public struct ExpandableCardView<Content: View>: View {
   private let backgroundColor: Color
   private let mainTextVerticalPadding: CGFloat?
   private let isLoading: Bool
+  private let expandsWhen: Bool
+  private let onExpand: (() -> Void)?
   private let content: () -> Content
 
+  /// The card opens when it appears with `expandsWhen` true, and again whenever `expandsWhen` becomes true;
+  /// the user can still close it. `onExpand` runs each time the user opens the card, once the opening animation
+  /// has finished and the content is laid out, so a screen can bring the opened content into view; it does not
+  /// run when `expandsWhen` opens the card.
   public init(
     backgroundColor: Color = Theme.shared.color.groupedBackground,
     header: ListItemData,
     mainTextVerticalPadding: CGFloat? = nil,
     isLoading: Bool = false,
+    expandsWhen: Bool = false,
+    onExpand: (() -> Void)? = nil,
     @ViewBuilder content: @escaping () -> Content
   ) {
     self.header = header
     self.backgroundColor = backgroundColor
     self.mainTextVerticalPadding = mainTextVerticalPadding
     self.isLoading = isLoading
+    self.expandsWhen = expandsWhen
+    self.onExpand = onExpand
     self.content = content
+    self._isExpanded = State(initialValue: expandsWhen)
   }
 
-  @State private var isExpanded: Bool = false
+  @State private var isExpanded: Bool
 
   public var body: some View {
     VStack(spacing: .zero) {
@@ -58,11 +69,13 @@ public struct ExpandableCardView<Content: View>: View {
             ),
             mainTextVerticalPadding: mainTextVerticalPadding
           ) {
-            if !isLoading {
-              withAnimation {
-                isExpanded.toggle()
-              }
-            }
+            toggle()
+          }
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(headerAccessibilityLabel)
+          .accessibilityAddTraits(.isButton)
+          .accessibilityAction {
+            toggle()
           }
 
           if isExpanded {
@@ -72,5 +85,40 @@ public struct ExpandableCardView<Content: View>: View {
       }
       .shimmer(isLoading: isLoading)
     }
+    .onChange(of: expandsWhen) { _, shouldExpand in
+      if shouldExpand {
+        isExpanded = true
+      }
+    }
+  }
+
+  /// Opens or closes the card on a tap on its header or VoiceOver's activation; nothing happens while it loads.
+  private func toggle() {
+    if !isLoading {
+      let isOpening = !isExpanded
+      withAnimation {
+        isExpanded.toggle()
+      } completion: {
+        if isOpening, isExpanded {
+          onExpand?()
+        }
+      }
+    }
+  }
+}
+
+extension ExpandableCardView {
+
+  /// The header as VoiceOver reads it, one button: its title and supporting text ("View details"), without the
+  /// chevron.
+  var headerAccessibilityLabel: String {
+    var parts: [String] = []
+    if case .text(let title) = header.mainContent {
+      parts.append(title.toString)
+    }
+    if let supportingText = header.supportingText {
+      parts.append(supportingText.toString)
+    }
+    return parts.joined(separator: ", ")
   }
 }

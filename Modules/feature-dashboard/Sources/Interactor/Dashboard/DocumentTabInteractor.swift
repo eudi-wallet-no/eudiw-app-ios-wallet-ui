@@ -48,16 +48,13 @@ public enum DocumentFiltersPartialState: Sendable {
   case cancelled
 }
 
-public enum DeferredPartialState: Sendable {
-  case completion(issued: [DocumentTabUIModel], failed: [String])
-  case cancelled
-}
-
 public protocol DocumentTabInteractor: Sendable {
-  func fetchDocuments(failedDocuments: [String], shouldRefreshCounters: Bool) async -> DocumentsPartialState
-  func hasDeferredDocuments() async -> Bool
+  /// Deferred documents whose last request failed, or that are no longer requested, are marked as failed.
+  func fetchDocuments(shouldRefreshCounters: Bool) async -> DocumentsPartialState
   func deleteDeferredDocument(with id: String) async -> DeleteDeferredPartialState
-  func requestDeferredIssuance() async -> DeferredPartialState
+  /// Of the documents shown as issued, those whose deferred credential arrived and that weren't pointed out yet.
+  /// Each is returned once.
+  func markIssuedDocumentsSeen(_ ids: Set<String>) async -> Set<String>
   func onFilterChangeState() async -> AsyncStream<DocumentFiltersPartialState>
   func initializeFilters(filterableList: FilterableList) async
   func applyFilters() async
@@ -92,10 +89,6 @@ final actor DocumentTabInteractorImpl: DocumentTabInteractor {
 
   deinit {
     filtersStateAsync?.finish()
-  }
-
-  func hasDeferredDocuments() async -> Bool {
-    return await !walletKitController.fetchDeferredDocuments().isEmpty
   }
 
   func onFilterChangeState() -> AsyncStream<DocumentFiltersPartialState> {
@@ -177,12 +170,9 @@ final actor DocumentTabInteractorImpl: DocumentTabInteractor {
     await filterValidator.updateLists(sortOrder: sortOrder, filterableList: filterableList)
   }
 
-  func fetchDocuments(failedDocuments: [String], shouldRefreshCounters: Bool) async -> DocumentsPartialState {
+  func fetchDocuments(shouldRefreshCounters: Bool) async -> DocumentsPartialState {
 
-    let documents = await fetchFilteredDocuments(
-      failedDocuments: failedDocuments,
-      shouldRefreshCounters: shouldRefreshCounters
-    )
+    let documents = await fetchFilteredDocuments(shouldRefreshCounters: shouldRefreshCounters)
 
     guard let documents = documents else {
       return .failure(WalletCoreError.unableFetchDocuments)
@@ -201,41 +191,8 @@ final actor DocumentTabInteractorImpl: DocumentTabInteractor {
     }
   }
 
-  func requestDeferredIssuance() async -> DeferredPartialState {
-
-    var issued: [DocumentTabUIModel] = []
-    var failed: [String] = []
-
-    let categories = await self.walletKitController.getDocumentCategories()
-    let revokedDocuments = try? await self.walletKitController.fetchRevokedDocuments()
-
-    for deferred in await walletKitController.fetchDeferredDocuments() {
-
-      if Task.isCancelled { return .cancelled }
-
-      do {
-        let document = try await walletKitController.requestDeferredIssuance(with: deferred)
-        if (document is DeferrredDocument) == false {
-          let isRevoked = revokedDocuments?.first { $0 == deferred.id } != nil
-          issued.append(
-            document.transformToDocumentTabUi(
-              categories: categories,
-              isRevoked: isRevoked,
-              usageCount: isBatchCounterEnabled()
-              ? getCredentialsUsageCount(
-                credentialsUsageCounts: document.credentialsUsageCounts,
-                isDeferred: (document is DeferrredDocument) == true
-              )
-              : nil
-            )
-          )
-        }
-      } catch {
-        failed.append(deferred.id)
-      }
-    }
-
-    return .completion(issued: issued, failed: failed)
+  func markIssuedDocumentsSeen(_ ids: Set<String>) async -> Set<String> {
+    await walletKitController.markIssuedDeferredDocumentsSeen(ids)
   }
 
   private func createFiltersGroup() -> Filters {
@@ -408,34 +365,49 @@ final actor DocumentTabInteractorImpl: DocumentTabInteractor {
     )
   }
 
-  private func fetchFilteredDocuments(failedDocuments: [String], shouldRefreshCounters: Bool) async -> FilterableList? {
+  /// The documents' revocation records. When they cannot be read, every document counts as unrecognised, shown as
+  /// revoked, so the tab never shows a blocked document as valid; the sharing flows refuse in the same case.
+  private func revocationStatuses(for documentIds: [String]) async -> [String: DocumentRevocationStatus] {
+    do {
+      return try await walletKitController.fetchRevokedDocumentStatuses()
+    } catch {
+      return Dictionary(documentIds.map { ($0, .unrecognised) }, uniquingKeysWith: { first, _ in first })
+    }
+  }
+
+  private func fetchFilteredDocuments(shouldRefreshCounters: Bool) async -> FilterableList? {
 
     if shouldRefreshCounters {
       try? await walletKitController.refreshUsageCounters()
     }
 
     let documents = await self.walletKitController.fetchAllDocuments()
-    let revokedDocuments = try? await self.walletKitController.fetchRevokedDocuments()
+    let revocationStatuses = await revocationStatuses(for: documents.map(\.id))
 
     guard !documents.isEmpty else {
       return nil
     }
 
+    let failedDeferredIds = await walletKitController.fetchFailedDeferredDocumentIds()
     var filterableItems: [FilterableItem] = []
+    let issuerLogoOrigins = await walletKitController.issuerLogoOrigins()
     for document in documents {
-      let isRevoked = revokedDocuments?.first { $0 == document.id } != nil
+      let revocationStatus = revocationStatuses[document.id]
 
       let documentIsLowOnCredentials = await walletKitController.isDocumentLowOnCredentials(document: document)
+      let isFailedDeferred = document is DeferrredDocument && failedDeferredIds.contains(document.id)
       let documentPayload = await document.transformToDocumentTabUi(
+        with: isFailedDeferred ? [document.id] : [],
         categories: self.walletKitController.getDocumentCategories(),
-        isRevoked: isRevoked,
+        revocationStatus: revocationStatus,
         documentIsLowOnCredentials: documentIsLowOnCredentials,
         usageCount: isBatchCounterEnabled()
         ? getCredentialsUsageCount(
           credentialsUsageCounts: document.credentialsUsageCounts,
           isDeferred: (document is DeferrredDocument) == true
         )
-        : nil
+        : nil,
+        issuerLogoOrigins: issuerLogoOrigins
       )
 
       let documentSearchTags: [String] = {
@@ -457,7 +429,7 @@ final actor DocumentTabInteractorImpl: DocumentTabInteractor {
           issuer: document.issuerName,
           name: document.displayName,
           category: documentPayload.value.documentCategory.filterAttribute.capitalizedFirst(),
-          isRevoked: isRevoked
+          isRevoked: revocationStatus != nil
         )
       )
       filterableItems.append(item)

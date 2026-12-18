@@ -22,7 +22,7 @@ import logic_resources
 
 final class TestRequestDataUiModelSelection: EudiTest {
 
-  func testFilterSelectedRows_whenARowIsOverasked_thenTheMarkDoesNotTravelOnwards() {
+  func testFilterSelectedRows_WhenARowIsOverasked_ThenTheMarkDoesNotTravelOnwards() {
     // Given
     let models = [requestDataUiModel(rows: [row(title: "Age", isOverasked: true)])]
 
@@ -34,7 +34,7 @@ final class TestRequestDataUiModelSelection: EudiTest {
     XCTAssertNil(supportingText(of: sections.first?.listItems.first))
   }
 
-  func testFilterSelectedRows_whenARowIsNotSelected_thenItIsDropped() {
+  func testFilterSelectedRows_WhenARowIsNotSelected_ThenItIsDropped() {
     // Given
     let models = [
       requestDataUiModel(
@@ -53,7 +53,7 @@ final class TestRequestDataUiModelSelection: EudiTest {
     XCTAssertEqual(sections.first?.listItems.first?.overlineText, .custom("Family name"))
   }
 
-  func testFilterSelectedRows_whenRowsAreNested_thenTheMarkIsDroppedFromTheChildren() {
+  func testFilterSelectedRows_WhenRowsAreNested_ThenTheMarkIsDroppedFromTheChildren() {
     // Given
     let models = [
       requestDataUiModel(
@@ -78,6 +78,81 @@ final class TestRequestDataUiModelSelection: EudiTest {
     }
     XCTAssertNil(supportingText(of: group.expanded.first))
   }
+
+  func testRequestsUserImage_WhenADocumentHasAPictureOfTheHolder_ThenIsTrue() {
+    // Given
+    let models = [requestDataUiModel(rows: [pictureRow(isSelected: false)], userImageItemIds: ["portrait-id"])]
+
+    // When
+    let result = models.requestsUserImage()
+
+    // Then
+    XCTAssertTrue(result)
+  }
+
+  func testRequestsUserImage_WhenNoDocumentHasOne_ThenIsFalse() {
+    // Given
+    let models = [requestDataUiModel(rows: [row(title: "Family name")])]
+
+    // Then
+    XCTAssertFalse(models.requestsUserImage())
+    XCTAssertFalse(models.sharesUserImage())
+  }
+
+  func testSharesUserImage_WhenThePictureIsSelected_ThenIsTrue() {
+    // Given
+    let models = [
+      requestDataUiModel(rows: [row(title: "Family name"), pictureRow(isSelected: true)], userImageItemIds: ["portrait-id"])
+    ]
+
+    // When
+    let result = models.sharesUserImage()
+
+    // Then
+    XCTAssertTrue(result)
+  }
+
+  func testSharesUserImage_WhenThePictureIsUnticked_ThenIsFalse() {
+    // Given
+    let models = [
+      requestDataUiModel(rows: [row(title: "Family name"), pictureRow(isSelected: false)], userImageItemIds: ["portrait-id"])
+    ]
+
+    // When
+    let result = models.sharesUserImage()
+
+    // Then
+    XCTAssertFalse(result)
+  }
+
+  func testSharesUserImage_WhenTheClaimsAreDisclosedAsAWhole_ThenIsTrue() {
+    // Given
+    let models = [requestDataUiModel(rows: [pictureRow(isSelected: nil)], userImageItemIds: ["portrait-id"])]
+
+    // When
+    let result = models.sharesUserImage()
+
+    // Then
+    XCTAssertTrue(result)
+  }
+
+  func testSharesUserImage_WhenThePictureIsInAGroup_ThenItsSelectionCounts() {
+    // Given
+    let group: ExpandableListItem<DocumentElementClaim> = .nested(
+      .init(
+        collapsed: .init(groupId: "group", mainContent: .text(.custom("Group"))),
+        expanded: [pictureRow(isSelected: true)],
+        isExpanded: false
+      )
+    )
+    let models = [requestDataUiModel(rows: [group], userImageItemIds: ["portrait-id"])]
+
+    // When
+    let result = models.sharesUserImage()
+
+    // Then
+    XCTAssertTrue(result)
+  }
 }
 
 private extension TestRequestDataUiModelSelection {
@@ -87,8 +162,35 @@ private extension TestRequestDataUiModelSelection {
     return data.collapsed.supportingText
   }
 
-  func requestDataUiModel(rows: [ExpandableListItem<DocumentElementClaim>]) -> RequestDataUiModel {
-    .init(section: .init(id: "doc-id", title: "Document", listItems: rows))
+  func requestDataUiModel(
+    rows: [ExpandableListItem<DocumentElementClaim>],
+    userImageItemIds: Set<String> = []
+  ) -> RequestDataUiModel {
+    .init(section: .init(id: "doc-id", title: "Document", listItems: rows), userImageItemIds: userImageItemIds)
+  }
+
+  /// The portrait row: with a checkbox in the given state, or none (`nil`) when the claims are disclosed as a whole.
+  func pictureRow(isSelected: Bool?) -> ExpandableListItem<DocumentElementClaim> {
+    .single(
+      .init(
+        collapsed: .init(
+          groupId: "portrait-id",
+          mainContent: .text(.custom("value")),
+          overlineText: .custom("Portrait"),
+          trailingContent: isSelected.map { .checkbox(true, $0, { _ in }) } ?? .empty
+        ),
+        domainModel: .primitive(
+          id: "portrait-id",
+          title: "Portrait",
+          documentId: "doc-id",
+          nameSpace: "nameSpace",
+          path: ["nameSpace", "portrait"],
+          type: .mdoc,
+          value: .string("value"),
+          status: .available(isRequired: false)
+        )
+      )
+    )
   }
 
   func row(

@@ -40,6 +40,9 @@ public extension Array where Element == PresentationPolicyViolation {
 
 public extension Array where Element == DocElements {
 
+  /// The paths of the rows that show an over-asked claim, by document id. A row is marked when its path and an
+  /// over-asked path share a prefix in either direction, as the Android wallet does: an over-asked object marks the
+  /// rows below it, and an over-asked member or array element marks the row that shows its object or array whole.
   func overaskedPaths(from overaskedClaims: [OveraskedClaim]) -> [String: Set<[String]>] {
 
     guard !overaskedClaims.isEmpty else { return [:] }
@@ -68,8 +71,11 @@ public extension Array where Element == DocElements {
       } else {
         Set(
           leafPaths.filter { leafPath in
-            let claimPath = ClaimPath(leafPath.map { .claim(name: $0) })
-            return applicable.contains { $0.path?.contains2(claimPath) == true }
+            let claimPath = ClaimPath(rowPath: leafPath)
+            return applicable.contains { overasked in
+              guard let path = overasked.path else { return false }
+              return path.contains2(claimPath) || claimPath.contains2(path)
+            }
           }
         )
       }
@@ -83,5 +89,23 @@ private extension DocClaim {
   func leafPaths() -> [[String]] {
     guard let children, !children.isEmpty else { return [path] }
     return children.flatMap { $0.leafPaths() }
+  }
+}
+
+private extension ClaimPath {
+  /// A row's path read as WalletKit writes it (`RequestItem.claimPath`): an empty component selects every element
+  /// of an array, a number selects one element, and any other component names a claim.
+  init(rowPath: [String]) {
+    self.init(
+      rowPath.map { component in
+        if let index = Int(component) {
+          .arrayElement(index: index)
+        } else if component.isEmpty {
+          .allArrayElements
+        } else {
+          .claim(name: component)
+        }
+      }
+    )
   }
 }

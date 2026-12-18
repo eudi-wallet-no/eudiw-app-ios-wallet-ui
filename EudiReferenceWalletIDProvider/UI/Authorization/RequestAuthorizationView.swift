@@ -21,6 +21,7 @@ import feature_common
 struct RequestAuthorizationView: View {
 
   @State private var viewModel: RequestAuthorizationViewModel
+  @State private var scrollAreaHeight: CGFloat = .zero
 
   init(with viewModel: RequestAuthorizationViewModel) {
     self._viewModel = State(wrappedValue: viewModel)
@@ -29,7 +30,7 @@ struct RequestAuthorizationView: View {
   var body: some View {
     NavigationStack {
       VStack(alignment: .center) {
-        if !viewModel.viewState.items.isEmpty, viewModel.viewState.errorMessage == nil {
+        if !viewModel.viewState.options.isEmpty, viewModel.viewState.errorMessage == nil {
           contentView(viewState: viewModel.viewState)
         } else {
           noDocumentsFound()
@@ -45,8 +46,17 @@ struct RequestAuthorizationView: View {
       }
       .shimmer(isLoading: viewModel.viewState.isLoading)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .task {
-        await viewModel.loadRequest()
+      .alertView(
+        isPresented: $viewModel.isUserImageConfirmationShowing,
+        title: .requestUserImageConfirmationTitle,
+        message: .requestUserImageConfirmationMessage,
+        actions: {
+          Button(.shareButton) { viewModel.onUserImageShareConfirmed() }
+          Button(.cancelButton, role: .cancel) {}
+        }
+      )
+      .onAppear {
+        viewModel.initialize()
       }
     }
   }
@@ -56,39 +66,101 @@ struct RequestAuthorizationView: View {
     viewState: RequestAuthorizationViewState
   ) -> some View {
     VStack(spacing: SPACING_SMALL) {
-      ScrollView {
-        VStack(spacing: .zero) {
-          ContentHeaderView(
-            config: viewState.contentHeaderConfig
-          )
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(spacing: .zero) {
+            ContentHeaderView(
+              config: viewState.contentHeaderConfig
+            )
+            .padding(.horizontal, Theme.shared.dimension.padding)
 
-          VStack(alignment: .leading, spacing: SPACING_MEDIUM) {
-            ForEach(viewState.items.indices, id: \.self) { index in
-              let section = viewState.items[index]
-              WrapExpandableListView(
-                header: .init(
-                  mainContent: .text(.custom(section.section.title)),
-                  supportingText: .viewDetails
-                ),
-                items: section.section.listItems,
-                backgroundColor: Theme.shared.color.groupedElevatedBackground,
-                hideSensitiveContent: false,
-                isLoading: viewState.isLoading
-              )
-              .accessibilityElement()
-              .combineChilrenAccessibility(
-                locator: BaseRequestLocators.requestedDocument(index.string)
-              )
+            VStack(alignment: .leading, spacing: SPACING_MEDIUM) {
+              if viewState.requestsUserImage {
+                WarningNoticeView(message: .requestUserImageNotice)
+              }
+
+              if let documents = viewState.options.first, viewState.options.count == 1 {
+                ForEach(documents.indices, id: \.self) { index in
+                  documentCard(documents[index], scrollId: documents[index].id, proxy: proxy)
+                    .containChildrenAccessibility(
+                      locator: BaseRequestLocators.requestedDocument(index.string)
+                    )
+                }
+              } else {
+                optionCards(viewState: viewState, proxy: proxy)
+              }
             }
+            .padding(.horizontal, Theme.shared.dimension.padding)
+            .padding(.top, SPACING_MEDIUM)
+            .padding(.bottom, SPACING_SMALL)
           }
-          .padding(.horizontal, Theme.shared.dimension.padding)
-          .padding(.top, SPACING_MEDIUM)
-          .padding(.bottom, SPACING_SMALL)
+          .shimmer(isLoading: viewState.isLoading)
         }
-        .shimmer(isLoading: viewState.isLoading)
+        .onGeometryChange(for: CGFloat.self) { geometry in
+          geometry.size.height - geometry.safeAreaInsets.top - geometry.safeAreaInsets.bottom
+        } action: { height in
+          scrollAreaHeight = height
+        }
       }
 
       actionButtonsFooter()
+    }
+  }
+
+  /// The ways to answer the request when the wallet holds more than one document of a requested type, as the
+  /// request screen offers its options: a radio button on each, the first selected.
+  @ViewBuilder
+  private func optionCards(viewState: RequestAuthorizationViewState, proxy: ScrollViewProxy) -> some View {
+    ForEach(viewState.options.indices, id: \.self) { optionIndex in
+      WrapSelectableCardView(
+        title: .requestCombinationTitle(["\(optionIndex + 1)", "\(viewState.options.count)"]),
+        isSelected: optionIndex == viewState.selectedOptionIndex,
+        isLoading: viewState.isLoading,
+        onSelected: { viewModel.onOptionSelected(index: optionIndex) },
+        content: {
+          VStack(alignment: .leading, spacing: SPACING_MEDIUM) {
+            ForEach(viewState.options[optionIndex]) { document in
+              documentCard(document, scrollId: "\(optionIndex):\(document.id)", proxy: proxy)
+            }
+          }
+        }
+      )
+      .containChildrenAccessibility(
+        locator: BaseRequestLocators.requestedDocument(optionIndex.string)
+      )
+    }
+  }
+
+  /// A requested document's card: its name, "View details" and, once opened, the requested claims.
+  @ViewBuilder
+  private func documentCard(
+    _ document: AuthorizationUIRequestItem,
+    scrollId: String,
+    proxy: ScrollViewProxy
+  ) -> some View {
+    WrapExpandableListView(
+      header: .init(
+        mainContent: .text(.custom(document.section.title)),
+        supportingText: .viewDetails
+      ),
+      items: document.section.listItems,
+      backgroundColor: Theme.shared.color.groupedElevatedBackground,
+      hideSensitiveContent: false,
+      isLoading: viewModel.viewState.isLoading,
+      onExpand: { headerId, height in
+        showOpened(headerId ?? scrollId, height: height, with: proxy)
+      }
+    )
+    .id(scrollId)
+  }
+
+  /// The sheet's buttons, and its warning when one is shown, stay fixed below a short scroll area, so the claims
+  /// of a document or group opened near the scroll area's bottom edge would be out of sight. An opened item that
+  /// fits is scrolled the least that shows it whole, which keeps as much of the requester in view as there is room
+  /// for; a taller one is scrolled to the top, so its first claims show rather than its last.
+  private func showOpened(_ id: String, height: CGFloat, with proxy: ScrollViewProxy) {
+    withAnimation {
+      proxy.scrollTo(id, anchor: height > scrollAreaHeight ? .top : nil)
     }
   }
 
@@ -98,6 +170,7 @@ struct RequestAuthorizationView: View {
       ContentHeaderView(
         config: viewModel.viewState.contentHeaderConfig
       )
+      .padding(.horizontal, Theme.shared.dimension.padding)
       VStack(spacing: .zero) {
         Spacer()
         if let errorMessage = viewModel.viewState.errorMessage {
@@ -118,7 +191,15 @@ struct RequestAuthorizationView: View {
 
   @ViewBuilder
   private func actionButtonsFooter() -> some View {
-    VStack(spacing: .zero) {
+    VStack(spacing: SPACING_MEDIUM) {
+      if let warning = viewModel.viewState.warning, viewModel.viewState.errorMessage == nil {
+        WarningAcknowledgementView(
+          message: warning.message,
+          acknowledgementText: warning.acknowledgement,
+          isAcknowledged: $viewModel.isRiskAcknowledged
+        )
+        .padding(.horizontal, Theme.shared.dimension.padding)
+      }
       actionButtons()
         .padding(.horizontal, Theme.shared.dimension.padding)
         .padding(.bottom, SPACING_MEDIUM)
@@ -144,8 +225,9 @@ struct RequestAuthorizationView: View {
       style: .primary,
       title: .documentProviderExtensionAcceptButton,
       isLoading: viewModel.viewState.isLoading,
+      isEnabled: viewModel.canAccept,
       onAction: {
-        viewModel.showBiometryView = true
+        viewModel.onAcceptClick()
       }()
     )
   }

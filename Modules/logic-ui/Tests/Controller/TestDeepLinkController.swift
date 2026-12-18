@@ -25,15 +25,29 @@ final class TestDeepLinkController: EudiTest {
   var prefsController: MockPrefsController!
   var urlSchemaController: MockUrlSchemaController!
   var routerHost: MockRouterHost!
+  var walletKitController: MockWalletKitController!
 
   override func setUp() {
     self.prefsController = MockPrefsController()
     self.urlSchemaController = MockUrlSchemaController()
     self.routerHost = MockRouterHost()
+    self.walletKitController = MockWalletKitController()
+    stub(prefsController) { mock in
+      when(mock.remove(forKey: any())).thenDoNothing()
+    }
+    stub(urlSchemaController) { mock in
+      when(mock.retrieveSchemas(with: any())).then { type in Self.mockedSchemas[type] ?? [] }
+    }
+    stub(walletKitController) { mock in
+      when(mock.stopPresentation()).thenDoNothing()
+    }
     self.controller = DeepLinkControllerImpl(
       prefsController: prefsController,
-      urlSchemaController: urlSchemaController
+      urlSchemaController: urlSchemaController,
+      walletKitController: walletKitController,
+      rqesCallbackUris: ["rqes://oauth/callback"]
     )
+    controller.setDocumentsLoaded()
   }
   
   override func tearDown() {
@@ -41,6 +55,7 @@ final class TestDeepLinkController: EudiTest {
     self.prefsController = nil
     self.urlSchemaController = nil
     self.routerHost = nil
+    self.walletKitController = nil
   }
   
   func testHasDeepLink_WhenUrlIsAValidOpenId4VPDeepLink_ThenReturnDeepLinkActionWithOpenId4VPType() {
@@ -49,234 +64,228 @@ final class TestDeepLinkController: EudiTest {
     stub(urlSchemaController) { mock in
       when(mock.retrieveSchemas(with: any())).thenReturn(["eudi-openid4vp", "mdoc-openid4vp"])
     }
+
     // When
     let action = controller.hasDeepLink(url: Self.mockedOpenId4VPUrl)
+
     // Then
     XCTAssertEqual(action, expected)
   }
   
-  func testHasDeepLink_WhenUrlIsNotKnownType_ThenReturnDeepLinkActionWithExternalType() {
+  func testHasDeepLink_WhenTheLinkUsesTheEuEaapScheme_ThenReturnsTheOpenId4VPAction() {
     // Given
-    let expected = Self.mockedExternalDeepLinkAction
+    let url = Self.mockedEuEaapUrl
+
+    // When
+    let action = controller.hasDeepLink(url: url)
+
+    // Then
+    XCTAssertEqual(action?.action, .openid4vp)
+    XCTAssertEqual(action?.plainUrl, url)
+  }
+
+  func testHasDeepLink_WhenTheLinkStartsNoWalletFlow_ThenReturnsNothing() {
+    // Given
     stub(urlSchemaController) { mock in
       when(mock.retrieveSchemas(with: any())).thenReturn([])
     }
+
     // When
-    let action = controller.hasDeepLink(url: Self.mockedExternalUrl)
+    let result = controller.hasDeepLink(url: Self.mockedExternalUrl)
+
     // Then
-    XCTAssertEqual(action, expected)
+    XCTAssertNil(result)
   }
   
+  func testHasDeepLink_WhenAnRqesLinkIsTheSigningServiceCallback_ThenReturnsTheRqesAction() {
+    // Given
+    stub(urlSchemaController) { mock in
+      when(mock.retrieveSchemas(with: any())).then { type in type == "rqes" ? ["rqes"] : [] }
+    }
+
+    // When
+    let action = controller.hasDeepLink(url: URL(string: "rqes://oauth/callback?code=abc&state=xyz")!)
+
+    // Then
+    XCTAssertEqual(action?.action, .rqes)
+  }
+
+  func testHasDeepLink_WhenAnRqesLinkHasAnotherHostOrPath_ThenReturnsNothing() {
+    // Given
+    stub(urlSchemaController) { mock in
+      when(mock.retrieveSchemas(with: any())).then { type in type == "rqes" ? ["rqes"] : [] }
+    }
+
+    // When
+    let result = controller.hasDeepLink(url: URL(string: "rqes://attacker/callback?code=abc")!)
+
+    // Then
+    XCTAssertNil(result)
+
+    // When
+    let result2 = controller.hasDeepLink(url: URL(string: "rqes://oauth/elsewhere?code=abc")!)
+
+    // Then
+    XCTAssertNil(result2)
+  }
+
   func testHasDeepLink_WhenUrlIsMalformed_ThenReturnDeepLinkActionNil() {
     // Given
     let malFormedUrl = Self.mockedMalformedUrl
+
     // When
     let action = controller.hasDeepLink(url: malFormedUrl)
+
     // Then
     XCTAssertNil(action)
   }
   
   func testHandleDeepLinkAction_WhenRouterReturnsPreAuthorizationFlow_ThenValidateCachingOfDeepLink() async {
     // Given
-    stub(prefsController) { mock in
-      when(mock.setValue(any(), forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
-    }
-    stub(prefsController) { mock in
-      when(mock.remove(forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
-    }
     stub(routerHost) { mock in
       when(mock.userIsLoggedInWithDocuments()).thenReturn(false)
     }
+
     // When
     await controller.handleDeepLinkAction(
       routerHost: routerHost,
-      deepLinkExecutable: Self.mockedOpenId4VPDeepLinkAction,
-      remoteSessionCoordinator: nil
+      deepLinkExecutable: Self.mockedOpenId4VPDeepLinkAction
     )
+
     // Then
-    verify(prefsController).setValue(any(), forKey: Prefs.Key.cachedDeepLink)
-    verify(prefsController, times(0)).remove(forKey: Prefs.Key.cachedDeepLink)
+    XCTAssertNotNil(controller.getPendingDeepLinkAction())
+    verify(walletKitController, never()).startSameDevicePresentation(deepLink: any())
   }
 
-  func testHandleDeepLinkAction_WhenRouterReturnsAfterAuthorizationFlowAndActionIsOpenId4VPAndScreenNotForeground_ThenValidateCachingRemovalAndExecutionOfNavigation() async {
+  func testHandleDeepLinkAction_WhenLoggedInAndActionIsOpenId4VPAwayFromTheDashboard_ThenKeepsTheLinkAndReturnsToTheDashboardWithoutASession() async {
     // Given
-    let sessionCoordinator = RemoteSessionCoordinatorImpl(
-      session: Self.mockPresentationSession
-    )
-    let appRoute = AppRoute.featurePresentationModule(.presentationRequest(presentationCoordinator: sessionCoordinator, originator: .featureDashboardModule(.dashboard)))
-    let pendingAction = Self.mockedOpenId4VPDeepLinkAction
-    
     stubHandleDeepLink(
-      action: pendingAction,
-      route: appRoute,
+      action: Self.mockedOpenId4VPDeepLinkAction,
+      route: nil,
       isAfterAuth: true,
       isScreenForeground: false
     )
-    
+    stub(routerHost) { mock in
+      when(mock.popTo(with: any(), inclusive: any())).thenDoNothing()
+    }
+
     // When
     await controller.handleDeepLinkAction(
       routerHost: routerHost,
-      deepLinkExecutable: pendingAction,
-      remoteSessionCoordinator: sessionCoordinator
+      deepLinkExecutable: Self.mockedOpenId4VPDeepLinkAction
     )
+
     // Then
-    verify(prefsController, times(0)).setValue(any(), forKey: Prefs.Key.cachedDeepLink)
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
-    verify(routerHost).push(with: appRoute)
+    XCTAssertNotNil(controller.getPendingDeepLinkAction())
+    verify(routerHost).popTo(with: equal(to: AppRoute.featureDashboardModule(.dashboard)), inclusive: equal(to: false))
+    verify(routerHost, never()).push(with: any())
+    verify(walletKitController, never()).startSameDevicePresentation(deepLink: any())
   }
-  
-  func testHandleDeepLinkAction_WhenRouterReturnsAfterAuthorizationFlowAndActionIsOpenId4VPAndScreenIsForeground_ThenValidateCachingRemovalAndRouteNil() async {
+
+  func testHandleDeepLinkAction_WhenLoggedInAndActionIsOpenId4VPOnTheDashboard_ThenStartsTheSessionAndPushesItsRequest() async {
     // Given
     let sessionCoordinator = RemoteSessionCoordinatorImpl(
-      session: Self.mockPresentationSession
+      session: PresentationSession.fixture
     )
-    let pendingAction = Self.mockedOpenId4VPDeepLinkAction
-    
+    let expectedRoute = AppRoute.featurePresentationModule(
+      .presentationRequest(
+        presentationCoordinator: sessionCoordinator,
+        originator: .featureDashboardModule(.dashboard)
+      )
+    )
     stubHandleDeepLink(
-      action: pendingAction,
+      action: Self.mockedOpenId4VPDeepLinkAction,
       route: nil,
       isAfterAuth: true,
       isScreenForeground: true
     )
-    
+    stub(walletKitController) { mock in
+      when(mock.startSameDevicePresentation(deepLink: any())).thenReturn(sessionCoordinator)
+    }
+    let pushed = expectation(description: "request pushed")
+    stub(routerHost) { mock in
+      when(mock.push(with: equal(to: expectedRoute))).then { _ in pushed.fulfill() }
+    }
+
     // When
     await controller.handleDeepLinkAction(
       routerHost: routerHost,
-      deepLinkExecutable: pendingAction,
-      remoteSessionCoordinator: sessionCoordinator
+      deepLinkExecutable: Self.mockedOpenId4VPDeepLinkAction
     )
+    await fulfillment(of: [pushed], timeout: 2)
+
     // Then
-    verify(prefsController, times(0)).setValue(any(), forKey: Prefs.Key.cachedDeepLink)
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
-    verify(routerHost, times(0)).push(with: any())
+    XCTAssertNil(controller.getPendingDeepLinkAction())
+    verify(walletKitController).startSameDevicePresentation(deepLink: equal(to: Self.mockedOpenId4VPDeepLinkAction.link))
+    verify(routerHost).push(with: equal(to: expectedRoute))
   }
+
   
-  func testHandleDeepLinkAction_WhenRouterReturnsAfterAuthorizationFlowAndActionIsExternal_ThenValidateCachingRemovalAndNoInvocationOfRouter() async {
+  func testGetPendingDeepLinkAction_WhenAPresentationLinkIsKept_ThenReturnsIt() {
     // Given
-    let pendingAction = Self.mockedExternalDeepLinkAction
-    
-    stubHandleDeepLink(
-      action: pendingAction,
-      route: nil,
-      isAfterAuth: true,
-      isScreenForeground: false
-    )
-    
-    // When
-    await controller.handleDeepLinkAction(
-      routerHost: routerHost,
-      deepLinkExecutable: pendingAction,
-      remoteSessionCoordinator: nil
-    )
-    // Then
-    verify(prefsController, times(0)).setValue(any(), forKey: Prefs.Key.cachedDeepLink)
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
-    verify(routerHost, times(0)).push(with: any())
-  }
-  
-  func testGetPendingDeepLinkAction_WhenCachedDeepLinkIsValidAndActionRequiresCoordinator_ThenReturnDeepListActionAndVerifyCoordinatorFlag() {
-    // Given
-    let expected = Self.mockedOpenId4VPDeepLinkAction
-    stub(prefsController) { mock in
-      when(mock.getString(forKey: Prefs.Key.cachedDeepLink)).thenReturn(Self.mockedOpenId4VPUrl.absoluteString)
-    }
     stub(urlSchemaController) { mock in
       when(mock.retrieveSchemas(with: any())).thenReturn(["eudi-openid4vp", "mdoc-openid4vp"])
     }
+
     // When
-    let action = controller.getPendingDeepLinkAction()
+    controller.cacheDeepLinkURL(url: Self.mockedOpenId4VPUrl)
+
     // Then
-    XCTAssertEqual(action, expected)
-    XCTAssertEqual(action?.requiresCoordinator, true)
-  }
-  
-  func testGetPendingDeepLinkAction_WhenCachedDeepLinkIsValidAndActionDoesNotRequireCoordinator_ThenReturnDeepListActionAndVerifyCoordinatorFlag() {
-    // Given
-    let expected = Self.mockedExternalDeepLinkAction
-    stub(prefsController) { mock in
-      when(mock.getString(forKey: Prefs.Key.cachedDeepLink)).thenReturn(Self.mockedExternalUrl.absoluteString)
-    }
-    stub(urlSchemaController) { mock in
-      when(mock.retrieveSchemas(with: any())).thenReturn(["eudi-openid4vp", "mdoc-openid4vp"])
-    }
-    // When
-    let action = controller.getPendingDeepLinkAction()
-    // Then
-    XCTAssertEqual(action, expected)
-    XCTAssertEqual(action?.requiresCoordinator, false)
-  }
-  
-  func testGetPendingDeepLinkAction_WhenCachedDeepLinkIsInvalid_ThenReturnDeepListActionNil() {
-    // Given
-    stub(prefsController) { mock in
-      when(mock.getString(forKey: Prefs.Key.cachedDeepLink)).thenReturn(Self.mockedMalformedUrl.absoluteString)
-    }
-    // When
-    let action = controller.getPendingDeepLinkAction()
-    // Then
-    XCTAssertNil(action)
-  }
-  
-  func testGetPendingDeepLinkAction_WhenPrefsControllerReturnsNil_ThenReturnDeepListActionNil() {
-    // Given
-    stub(prefsController) { mock in
-      when(mock.getString(forKey: Prefs.Key.cachedDeepLink)).thenReturn(nil)
-    }
-    // When
-    let action = controller.getPendingDeepLinkAction()
-    // Then
-    XCTAssertNil(action)
-  }
-  
-  func testCacheDeepLinkURL_WhenUrlIsProvided_ThenVerifyMethodInvocation() {
-    // Given
-    let url = Self.mockedOpenId4VPUrl
-    stub(prefsController) { mock in
-      when(mock.setValue(any(), forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
-    }
-    // When
-    controller.cacheDeepLinkURL(url: url)
-    // Then
-    verify(prefsController).setValue(any(), forKey: Prefs.Key.cachedDeepLink)
+    XCTAssertEqual(controller.getPendingDeepLinkAction(), Self.mockedOpenId4VPDeepLinkAction)
   }
 
-  func testHandleDeepLinkAction_WhenCredentialOfferActionAndScreenIsNotForeground_ThenPushCredentialOfferRequest() async {
+  func testGetPendingDeepLinkAction_WhenTheKeptLinkStartsNoWalletFlow_ThenIsNil() {
     // Given
-    let sessionCoordinator = RemoteSessionCoordinatorImpl(
-      session: Self.mockPresentationSession
-    )
-    let pendingAction = Self.mockedCredentialOfferDeepLinkAction
+    controller.cacheDeepLinkURL(url: Self.mockedExternalUrl)
 
+    // When
+    let result = controller.getPendingDeepLinkAction()
+
+    // Then
+    XCTAssertNil(result)
+  }
+
+  func testGetPendingDeepLinkAction_WhenTheKeptLinkIsMalformed_ThenIsNil() {
+    // Given
+    controller.cacheDeepLinkURL(url: Self.mockedMalformedUrl)
+
+    // When
+    let result = controller.getPendingDeepLinkAction()
+
+    // Then
+    XCTAssertNil(result)
+  }
+
+  func testGetPendingDeepLinkAction_WhenNothingIsKept_ThenIsNil() {
+    // When
+    let result = controller.getPendingDeepLinkAction()
+
+    // Then
+    XCTAssertNil(result)
+  }
+
+  func testCacheDeepLinkURL_WhenALinkIsKept_ThenItStaysInMemoryAndIsNotPersisted() {
+    // When
+    controller.cacheDeepLinkURL(url: Self.mockedOpenId4VPUrl)
+
+    // Then
+    XCTAssertEqual(controller.getPendingDeepLinkAction()?.plainUrl, Self.mockedOpenId4VPUrl)
+    verify(prefsController, never()).setValue(any(), forKey: any())
+  }
+
+  func testInit_WhenCreated_ThenRemovesALinkAnEarlierBuildKeptInUserDefaults() {
+    // Then
+    verify(prefsController).remove(forKey: equal(to: Prefs.Key.cachedDeepLink))
+  }
+
+  func testHandleDeepLinkAction_WhenLoggedInAndActionIsCredentialOfferOnTheDashboard_ThenPushesTheOfferScreen() async {
+    // Given
     stubHandleDeepLink(
-      action: pendingAction,
+      action: Self.mockedCredentialOfferDeepLinkAction,
       route: nil,
       isAfterAuth: true,
       isScreenForeground: true
     )
-
-    // When
-    await controller.handleDeepLinkAction(
-      routerHost: routerHost,
-      deepLinkExecutable: pendingAction,
-      remoteSessionCoordinator: sessionCoordinator
-    )
-
-    // Then
-    verify(prefsController, times(0)).setValue(any(), forKey: Prefs.Key.cachedDeepLink)
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
-    verify(routerHost, times(0)).push(with: any())
-  }
-
-  func testHandleDeepLinkAction_WhenCredentialOfferActionAndScreenIsNotForeground_ThenPushesIssuanceRoute() async {
-    // Given: post-auth, credential_offer action, screen NOT foreground -> push branch (line 142)
-    let pendingAction = Self.mockedCredentialOfferDeepLinkAction
-
-    stubHandleDeepLink(
-      action: pendingAction,
-      route: nil,
-      isAfterAuth: true,
-      isScreenForeground: false
-    )
     stub(routerHost) { mock in
       when(mock.push(with: any())).thenDoNothing()
     }
@@ -284,26 +293,185 @@ final class TestDeepLinkController: EudiTest {
     // When
     await controller.handleDeepLinkAction(
       routerHost: routerHost,
-      deepLinkExecutable: pendingAction,
-      remoteSessionCoordinator: nil
+      deepLinkExecutable: Self.mockedCredentialOfferDeepLinkAction
     )
 
     // Then
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
+    XCTAssertNil(controller.getPendingDeepLinkAction())
     verify(routerHost).push(with: any())
   }
 
-  func testHandleDeepLinkAction_WhenActionIsHaipVpAndScreenNotForeground_ThenPushesPresentationRoute() async {
-    // Given: .haip_vp shares the openid4vp switch arm — must also push when not foreground
+  func testHandleDeepLinkAction_WhenLoggedInAndActionIsCredentialOfferAwayFromTheDashboard_ThenKeepsTheLinkAndReturnsToTheDashboard() async {
+    // Given
+    stubHandleDeepLink(
+      action: Self.mockedCredentialOfferDeepLinkAction,
+      route: nil,
+      isAfterAuth: true,
+      isScreenForeground: false
+    )
+    stub(routerHost) { mock in
+      when(mock.popTo(with: any(), inclusive: any())).thenDoNothing()
+    }
+
+    // When
+    await controller.handleDeepLinkAction(
+      routerHost: routerHost,
+      deepLinkExecutable: Self.mockedCredentialOfferDeepLinkAction
+    )
+
+    // Then
+    XCTAssertNotNil(controller.getPendingDeepLinkAction())
+    verify(routerHost).popTo(with: equal(to: AppRoute.featureDashboardModule(.dashboard)), inclusive: equal(to: false))
+    verify(routerHost, never()).push(with: any())
+  }
+
+  func testHandleDeepLinkAction_WhenWalletHasNoDocumentsAndCredentialOfferArrivesAwayFromAddDocument_ThenReturnsToAddDocument() async {
+    // Given
+    stubHandleDeepLink(
+      action: Self.mockedCredentialOfferDeepLinkAction,
+      route: nil,
+      isAfterAuth: false,
+      isScreenForeground: false
+    )
+    stub(routerHost) { mock in
+      when(mock.userIsLoggedInWithNoDocuments()).thenReturn(true)
+      when(mock.popTo(with: any(), inclusive: any())).thenDoNothing()
+    }
+
+    // When
+    await controller.handleDeepLinkAction(
+      routerHost: routerHost,
+      deepLinkExecutable: Self.mockedCredentialOfferDeepLinkAction
+    )
+
+    // Then
+    XCTAssertNotNil(controller.getPendingDeepLinkAction())
+    verify(routerHost).popTo(
+      with: equal(to: AppRoute.featureIssuanceModule(.issuanceAddDocument(config: NoConfig()))),
+      inclusive: equal(to: false)
+    )
+    verify(routerHost, never()).push(with: any())
+  }
+
+  func testHandleDeepLinkAction_WhenWalletHasNoDocumentsAndCredentialOfferArrivesOnAddDocument_ThenPushesTheOfferScreen() async {
+    // Given
+    stubHandleDeepLink(
+      action: Self.mockedCredentialOfferDeepLinkAction,
+      route: nil,
+      isAfterAuth: false,
+      isScreenForeground: true
+    )
+    stub(routerHost) { mock in
+      when(mock.userIsLoggedInWithNoDocuments()).thenReturn(true)
+      when(mock.push(with: any())).thenDoNothing()
+    }
+
+    // When
+    await controller.handleDeepLinkAction(
+      routerHost: routerHost,
+      deepLinkExecutable: Self.mockedCredentialOfferDeepLinkAction
+    )
+
+    // Then
+    XCTAssertNil(controller.getPendingDeepLinkAction())
+    verify(routerHost).push(with: any())
+  }
+
+  func testHandleDeepLinkAction_WhenActionIsHaipVpOnTheDashboard_ThenStartsTheSessionAndPushesItsRequest() async {
+    // Given
     let sessionCoordinator = RemoteSessionCoordinatorImpl(
-      session: Self.mockPresentationSession
+      session: PresentationSession.fixture
     )
-    let pendingAction = Self.mockedHaipVpDeepLinkAction
     stubHandleDeepLink(
-      action: pendingAction,
+      action: Self.mockedHaipVpDeepLinkAction,
+      route: nil,
+      isAfterAuth: true,
+      isScreenForeground: true
+    )
+    let pushed = expectation(description: "request pushed")
+    stub(routerHost) { mock in
+      when(mock.push(with: any())).then { _ in pushed.fulfill() }
+    }
+    stub(walletKitController) { mock in
+      when(mock.startSameDevicePresentation(deepLink: any())).thenReturn(sessionCoordinator)
+    }
+
+    // When
+    await controller.handleDeepLinkAction(
+      routerHost: routerHost,
+      deepLinkExecutable: Self.mockedHaipVpDeepLinkAction
+    )
+    await fulfillment(of: [pushed], timeout: 2)
+
+    // Then
+    XCTAssertNil(controller.getPendingDeepLinkAction())
+    verify(walletKitController).startSameDevicePresentation(deepLink: any())
+    verify(routerHost).push(with: any())
+  }
+
+  func testHandleDeepLinkAction_WhenActionIsEuEaapOnTheDashboard_ThenStartsTheSessionAndPushesItsRequest() async {
+    // Given
+    let sessionCoordinator = RemoteSessionCoordinatorImpl(
+      session: PresentationSession.fixture
+    )
+    stubHandleDeepLink(
+      action: Self.mockedEuEaapDeepLinkAction,
+      route: nil,
+      isAfterAuth: true,
+      isScreenForeground: true
+    )
+    let pushed = expectation(description: "request pushed")
+    stub(routerHost) { mock in
+      when(mock.push(with: any())).then { _ in pushed.fulfill() }
+    }
+    stub(walletKitController) { mock in
+      when(mock.startSameDevicePresentation(deepLink: any())).thenReturn(sessionCoordinator)
+    }
+
+    // When
+    await controller.handleDeepLinkAction(
+      routerHost: routerHost,
+      deepLinkExecutable: Self.mockedEuEaapDeepLinkAction
+    )
+    await fulfillment(of: [pushed], timeout: 2)
+
+    // Then
+    XCTAssertNil(controller.getPendingDeepLinkAction())
+    verify(walletKitController).startSameDevicePresentation(deepLink: equal(to: Self.mockedEuEaapDeepLinkAction.link))
+    verify(routerHost).push(with: any())
+  }
+
+  func testHandleDeepLinkAction_WhenLoggedInAndActionIsHaipVpAwayFromTheDashboard_ThenReturnsToTheDashboard() async {
+    // Given
+    stubHandleDeepLink(
+      action: Self.mockedHaipVpDeepLinkAction,
       route: nil,
       isAfterAuth: true,
       isScreenForeground: false
+    )
+    stub(routerHost) { mock in
+      when(mock.popTo(with: any(), inclusive: any())).thenDoNothing()
+    }
+
+    // When
+    await controller.handleDeepLinkAction(
+      routerHost: routerHost,
+      deepLinkExecutable: Self.mockedHaipVpDeepLinkAction
+    )
+
+    // Then
+    XCTAssertNotNil(controller.getPendingDeepLinkAction())
+    verify(routerHost).popTo(with: equal(to: AppRoute.featureDashboardModule(.dashboard)), inclusive: equal(to: false))
+    verify(walletKitController, never()).startSameDevicePresentation(deepLink: any())
+  }
+
+  func testHandleDeepLinkAction_WhenActionIsHaipVciOnTheDashboard_ThenPushesTheOfferScreen() async {
+    // Given
+    stubHandleDeepLink(
+      action: Self.mockedHaipVciDeepLinkAction,
+      route: nil,
+      isAfterAuth: true,
+      isScreenForeground: true
     )
     stub(routerHost) { mock in
       when(mock.push(with: any())).thenDoNothing()
@@ -312,48 +480,19 @@ final class TestDeepLinkController: EudiTest {
     // When
     await controller.handleDeepLinkAction(
       routerHost: routerHost,
-      deepLinkExecutable: pendingAction,
-      remoteSessionCoordinator: sessionCoordinator
+      deepLinkExecutable: Self.mockedHaipVciDeepLinkAction
     )
 
     // Then
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
+    XCTAssertNil(controller.getPendingDeepLinkAction())
     verify(routerHost).push(with: any())
   }
 
-  func testHandleDeepLinkAction_WhenActionIsHaipVciAndScreenNotForeground_ThenPushesIssuanceRoute() async {
-    // Given: .haip_vci shares the credential_offer switch arm
-    let pendingAction = Self.mockedHaipVciDeepLinkAction
-    stubHandleDeepLink(
-      action: pendingAction,
-      route: nil,
-      isAfterAuth: true,
-      isScreenForeground: false
-    )
-    stub(routerHost) { mock in
-      when(mock.push(with: any())).thenDoNothing()
-    }
-
-    // When
-    await controller.handleDeepLinkAction(
-      routerHost: routerHost,
-      deepLinkExecutable: pendingAction,
-      remoteSessionCoordinator: nil
-    )
-
-    // Then
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
-    verify(routerHost).push(with: any())
-  }
-
+  /// The action is `.rqes`, the user is logged in and not on the dashboard already:
+  /// the link is kept and `popTo(dashboard)` is invoked.
   func testHandleDeepLinkAction_WhenRqesPendingAndUserLoggedInWithDocuments_ThenPopsToDashboard() async {
-    // Given: action == .rqes AND user logged in AND not on dashboard already
-    // → shouldPopToDashboardFirst guard fires, popTo(dashboard) is invoked
+    // Given
     let pendingAction = Self.mockedRqesDeepLinkAction
-    stub(prefsController) { mock in
-      when(mock.setValue(any(), forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
-      when(mock.remove(forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
-    }
     stub(routerHost) { mock in
       when(mock.userIsLoggedInWithDocuments()).thenReturn(true)
       when(mock.userIsLoggedInWithNoDocuments()).thenReturn(false)
@@ -364,26 +503,23 @@ final class TestDeepLinkController: EudiTest {
     // When
     await controller.handleDeepLinkAction(
       routerHost: routerHost,
-      deepLinkExecutable: pendingAction,
-      remoteSessionCoordinator: nil
+      deepLinkExecutable: pendingAction
     )
 
     // Then
-    verify(prefsController).setValue(any(), forKey: Prefs.Key.cachedDeepLink)
+    XCTAssertNotNil(controller.getPendingDeepLinkAction())
     verify(routerHost).popTo(with: any(), inclusive: equal(to: false))
   }
 
+  /// An `.rqes` action with no `code` query item: the `code` guard returns early.
   func testHandleDeepLinkAction_WhenRqesWithoutAuthorizationCode_ThenEarlyReturn() async {
-    // Given: .rqes action with no `code` query item — guard at line 152 returns early
-    let url = URL(string: "rqes://callback?other=value")!
+    // Given
+    let url = URL(string: "rqes://oauth/callback?other=value")!
     let executable = DeepLink.Executable(
       link: URLComponents(url: url, resolvingAgainstBaseURL: true)!,
       plainUrl: url,
       action: .rqes
     )
-    stub(prefsController) { mock in
-      when(mock.remove(forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
-    }
     stub(routerHost) { mock in
       when(mock.userIsLoggedInWithDocuments()).thenReturn(true)
       when(mock.userIsLoggedInWithNoDocuments()).thenReturn(false)
@@ -393,29 +529,27 @@ final class TestDeepLinkController: EudiTest {
     // When
     await controller.handleDeepLinkAction(
       routerHost: routerHost,
-      deepLinkExecutable: executable,
-      remoteSessionCoordinator: nil
+      deepLinkExecutable: executable
     )
 
     // Then
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
+    XCTAssertNil(controller.getPendingDeepLinkAction())
     verify(routerHost, times(0)).push(with: any())
   }
 
+  /// An `.rqes` action WITH a `code` query item.
+  /// Hits the Task { @MainActor in ... } block of the .rqes case. The Task itself
+  /// polls for topViewController which never resolves in unit tests, so we
+  /// simply verify the function returns and reaches the spawn point.
+  /// Then: the function reached the .rqes case and dispatched the resume Task.
   func testHandleDeepLinkAction_WhenRqesWithAuthorizationCode_ThenSchedulesResumeTask() async {
-    // Given: .rqes action WITH a `code` query item.
-    // Hits the Task { @MainActor in ... } block (lines 156-170). The Task itself
-    // polls for topViewController which never resolves in unit tests, so we
-    // simply verify the function returns and reaches the spawn point.
-    let url = URL(string: "rqes://callback?code=abc123")!
+    // Given
+    let url = URL(string: "rqes://oauth/callback?code=abc123")!
     let executable = DeepLink.Executable(
       link: URLComponents(url: url, resolvingAgainstBaseURL: true)!,
       plainUrl: url,
       action: .rqes
     )
-    stub(prefsController) { mock in
-      when(mock.remove(forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
-    }
     stub(routerHost) { mock in
       when(mock.userIsLoggedInWithDocuments()).thenReturn(true)
       when(mock.userIsLoggedInWithNoDocuments()).thenReturn(false)
@@ -425,36 +559,143 @@ final class TestDeepLinkController: EudiTest {
     // When
     await controller.handleDeepLinkAction(
       routerHost: routerHost,
-      deepLinkExecutable: executable,
-      remoteSessionCoordinator: nil
+      deepLinkExecutable: executable
     )
 
-    // Then: the function reached the .rqes case and dispatched the resume Task
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
+    // Then
+    XCTAssertNil(controller.getPendingDeepLinkAction())
   }
 
-  func testRemoveCachedDeepLinkURL_WhenCalled_ThenDelegatesToPrefsController() {
+  func testHandleDeepLinkAction_WhenTheDashboardHasNotLoadedTheDocuments_ThenKeepsTheLinkForIt() async {
     // Given
-    stub(prefsController) { mock in
-      when(mock.remove(forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
+    let controller = DeepLinkControllerImpl(
+      prefsController: prefsController,
+      urlSchemaController: urlSchemaController,
+      walletKitController: walletKitController,
+      rqesCallbackUris: ["rqes://oauth/callback"]
+    )
+    stub(routerHost) { mock in
+      when(mock.userIsLoggedInWithDocuments()).thenReturn(true)
+      when(mock.userIsLoggedInWithNoDocuments()).thenReturn(false)
+      when(mock.isScreenForeground(with: any())).thenReturn(true)
     }
+
+    // When
+    await controller.handleDeepLinkAction(routerHost: routerHost, deepLinkExecutable: Self.mockedOpenId4VPDeepLinkAction)
+
+    // Then
+    XCTAssertNotNil(controller.getPendingDeepLinkAction())
+    verify(walletKitController, never()).startSameDevicePresentation(deepLink: any())
+    verify(routerHost, never()).push(with: any())
+  }
+
+  func testRemoveCachedDeepLinkURL_WhenALinkIsKept_ThenForgetsIt() {
+    // Given
+    controller.cacheDeepLinkURL(url: Self.mockedOpenId4VPUrl)
 
     // When
     controller.removeCachedDeepLinkURL()
 
     // Then
-    verify(prefsController).remove(forKey: Prefs.Key.cachedDeepLink)
+    XCTAssertNil(controller.getPendingDeepLinkAction())
   }
 
+  func testHandleDeepLinkAction_WhenLockedAndACredentialOfferArrives_ThenKeepsItAndOpensNothing() async {
+    // Then
+    for isScreenForeground in [false, true] {
+      controller.removeCachedDeepLinkURL()
+      stub(routerHost) { mock in
+        when(mock.userIsLoggedInWithDocuments()).thenReturn(false)
+        when(mock.userIsLoggedInWithNoDocuments()).thenReturn(false)
+        when(mock.isScreenForeground(with: any())).thenReturn(isScreenForeground)
+      }
+
+      await controller.handleDeepLinkAction(
+        routerHost: routerHost,
+        deepLinkExecutable: Self.mockedCredentialOfferDeepLinkAction
+      )
+
+      XCTAssertNotNil(controller.getPendingDeepLinkAction())
+    }
+    verify(routerHost, never()).push(with: any())
+    verify(routerHost, never()).popTo(with: any(), inclusive: any())
+  }
+
+  func testHandleDeepLinkAction_WhenAPresentationLinkOpensOnTheDashboard_ThenItsRequestCarriesTheSessionJustStarted() async throws {
+    // Given
+    let sessionCoordinator = RemoteSessionCoordinatorImpl(session: PresentationSession.fixture)
+    let pushed = expectation(description: "request pushed")
+    let captor = ArgumentCaptor<AppRoute>()
+    stubHandleDeepLink(action: Self.mockedOpenId4VPDeepLinkAction, route: nil, isAfterAuth: true, isScreenForeground: true)
+    stub(walletKitController) { mock in
+      when(mock.startSameDevicePresentation(deepLink: any())).thenReturn(sessionCoordinator)
+    }
+    stub(routerHost) { mock in
+      when(mock.push(with: captor.capture())).then { _ in pushed.fulfill() }
+    }
+    controller.cacheDeepLinkURL(url: Self.mockedOpenId4VPUrl)
+
+    // When
+    await controller.handleDeepLinkAction(routerHost: routerHost, deepLinkExecutable: Self.mockedOpenId4VPDeepLinkAction)
+    await fulfillment(of: [pushed], timeout: 2)
+
+    // Then
+    guard case .featurePresentationModule(.presentationRequest(let coordinator, _)) = try XCTUnwrap(captor.value) else {
+      return XCTFail("Expected the presentation request")
+    }
+    XCTAssertTrue(coordinator as AnyObject === sessionCoordinator)
+    XCTAssertNil(controller.getPendingDeepLinkAction())
+  }
+
+  @MainActor
+  func testHandleDeepLinkAction_WhenAnOfferOpensOnTheDashboard_ThenItsScreenCarriesTheOfferAndReturnsToTheDashboard() throws {
+    // Then
+    try assertOfferRoute(hasDocuments: true, expectedSuccess: .popTo(.featureDashboardModule(.dashboard)))
+  }
+
+  @MainActor
+  func testHandleDeepLinkAction_WhenAnOfferOpensWithoutDocuments_ThenItsScreenCarriesTheOfferAndOpensTheDashboard() throws {
+    // Then
+    try assertOfferRoute(hasDocuments: false, expectedSuccess: .push(.featureDashboardModule(.dashboard)))
+  }
+
+  func testHandleDeepLinkAction_WhenALinkReturnsToTheDashboard_ThenTheRunningPresentationIsStopped() async {
+    // Given
+    let stopped = expectation(description: "presentation stopped")
+    stub(walletKitController) { mock in
+      when(mock.stopPresentation()).then { stopped.fulfill() }
+    }
+    stubHandleDeepLink(
+      action: Self.mockedCredentialOfferDeepLinkAction,
+      route: nil,
+      isAfterAuth: true,
+      isScreenForeground: false
+    )
+    stub(routerHost) { mock in
+      when(mock.popTo(with: any(), inclusive: any())).thenDoNothing()
+    }
+
+    // When
+    await controller.handleDeepLinkAction(
+      routerHost: routerHost,
+      deepLinkExecutable: Self.mockedCredentialOfferDeepLinkAction
+    )
+
+    // Then
+    await fulfillment(of: [stopped], timeout: 5)
+    verify(routerHost).popTo(with: equal(to: AppRoute.featureDashboardModule(.dashboard)), inclusive: equal(to: false))
+  }
+
+  /// `parseType` returns `.rqes` when the scheme matches the rqes schema list. The stubbed schemas answer in turn:
+  /// openid4vp schemas (no match), then credential_offer (no match), then rqes (match).
   func testHasDeepLink_WhenSchemaControllerMatchesRqes_ThenActionIsRqes() {
-    // Given: parseType returns .rqes when scheme matches the rqes schema list
+    // Given
     stub(urlSchemaController) { mock in
-      // First call: openid4vp schemas (no match), then credential_offer (no match), then rqes (match)
       when(mock.retrieveSchemas(with: any())).then { name in
-        return name == "rqes" ? ["rqes-callback"] : []
+        return name == "rqes" ? ["rqes"] : []
       }
     }
-    let url = URL(string: "rqes-callback://complete?code=abc")!
+    let url = URL(string: "rqes://oauth/callback?code=abc")!
 
     // When
     let action = controller.hasDeepLink(url: url)
@@ -473,7 +714,6 @@ final class TestDeepLinkController: EudiTest {
 
     // Then
     XCTAssertEqual(action?.action, .openid4vp)
-    XCTAssertEqual(action?.requiresCoordinator, true)
   }
 
   func testHasDeepLink_WhenSchemeIsEuEaaOffer_ThenActionIsCredentialOffer() {
@@ -486,7 +726,6 @@ final class TestDeepLinkController: EudiTest {
 
     // Then
     XCTAssertEqual(action?.action, .credential_offer)
-    XCTAssertEqual(action?.requiresCoordinator, false)
   }
 
   func testHasDeepLink_WhenExistingSchemes_ThenActionsAreUnchanged() {
@@ -498,8 +737,7 @@ final class TestDeepLinkController: EudiTest {
       ("openid4vp", .openid4vp),
       ("haip-vp", .openid4vp),
       ("openid-credential-offer", .credential_offer),
-      ("haip-vci", .credential_offer),
-      ("rqes", .rqes)
+      ("haip-vci", .credential_offer)
     ]
 
     for (scheme, expected) in expectations {
@@ -513,8 +751,6 @@ final class TestDeepLinkController: EudiTest {
 }
 
 private extension TestDeepLinkController {
-
-  // Mirrors CFBundleURLSchemes in Wallet.plist and the substring filter in UrlSchemaControllerImpl.
   func stubSchemasAsInWalletPlist() {
     let schemes = [
       "eudi-openid4vp",
@@ -534,18 +770,37 @@ private extension TestDeepLinkController {
     }
   }
 
+  @MainActor
+  func assertOfferRoute(
+    hasDocuments: Bool,
+    expectedSuccess: UIConfig.TwoWayNavigationType
+  ) throws {
+    let captor = ArgumentCaptor<AppRoute>()
+    stub(routerHost) { mock in
+      when(mock.userIsLoggedInWithDocuments()).thenReturn(hasDocuments)
+      when(mock.userIsLoggedInWithNoDocuments()).thenReturn(!hasDocuments)
+      when(mock.isScreenForeground(with: any())).thenReturn(true)
+      when(mock.push(with: captor.capture())).thenDoNothing()
+    }
+
+    controller.handleDeepLinkAction(routerHost: routerHost, deepLinkExecutable: Self.mockedCredentialOfferDeepLinkAction)
+
+    guard
+      case .featureIssuanceModule(.credentialOfferRequest(let config)) = try XCTUnwrap(captor.value),
+      let generic = config as? UIConfig.Generic
+    else {
+      return XCTFail("Expected the offer screen")
+    }
+    XCTAssertEqual(generic.arguments["uri"], Self.mockedCredentialOfferDeepLinkAction.plainUrl.absoluteString)
+    XCTAssertEqual(generic.navigationSuccessType, expectedSuccess)
+  }
+  
   func stubHandleDeepLink(
     action: DeepLink.Executable,
     route: AppRoute?,
     isAfterAuth: Bool,
     isScreenForeground: Bool
   ) {
-    stub(prefsController) { mock in
-      when(mock.setValue(any(), forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
-    }
-    stub(prefsController) { mock in
-      when(mock.remove(forKey: Prefs.Key.cachedDeepLink)).thenDoNothing()
-    }
     stub(routerHost) { mock in
       when(mock.userIsLoggedInWithDocuments()).thenReturn(isAfterAuth)
     }
@@ -568,16 +823,24 @@ private extension TestDeepLinkController {
   )
   
   static let mockedExternalUrl: URL = URL(string: "https://commission.europa.eu")!
-  
-  static let mockedExternalDeepLinkAction = DeepLink.Executable(
-    link: URLComponents(url: mockedExternalUrl, resolvingAgainstBaseURL: true)!,
-    plainUrl: mockedExternalUrl,
-    action: .external
-  )
+
+  /// The schemes the app registers for each link type, as `Wallet.plist` lists them.
+  static let mockedSchemas: [String: [String]] = [
+    "openid4vp": ["eudi-openid4vp", "mdoc-openid4vp", "openid4vp"],
+    "haip-vp": ["haip-vp"],
+    "eu-eaap": ["eu-eaap"],
+    "credential-offer": ["openid-credential-offer"],
+    "haip-vci": ["haip-vci"],
+    "rqes": ["rqes"]
+  ]
+
+  static let mockedCredentialOfferUrl: URL = URL(string: "openid-credential-offer://?credential_offer_uri=https://issuer.example/offer")!
+
+  static let mockedHaipVciUrl: URL = URL(string: "haip-vci://?credential_offer_uri=https://issuer.example/offer")!
 
   static let mockedCredentialOfferDeepLinkAction = DeepLink.Executable(
-    link: URLComponents(url: mockedExternalUrl, resolvingAgainstBaseURL: true)!,
-    plainUrl: mockedExternalUrl,
+    link: URLComponents(url: mockedCredentialOfferUrl, resolvingAgainstBaseURL: true)!,
+    plainUrl: mockedCredentialOfferUrl,
     action: .credential_offer
   )
 
@@ -587,13 +850,21 @@ private extension TestDeepLinkController {
     action: .haip_vp
   )
 
+  static let mockedEuEaapUrl: URL = URL(string: "eu-eaap://?client_id=x509_san_dns:verifier.example&request_uri=https://verifier.example/request.jwt/abc")!
+
+  static let mockedEuEaapDeepLinkAction = DeepLink.Executable(
+    link: URLComponents(url: mockedEuEaapUrl, resolvingAgainstBaseURL: true)!,
+    plainUrl: mockedEuEaapUrl,
+    action: .eu_eaap
+  )
+
   static let mockedHaipVciDeepLinkAction = DeepLink.Executable(
-    link: URLComponents(url: mockedExternalUrl, resolvingAgainstBaseURL: true)!,
-    plainUrl: mockedExternalUrl,
+    link: URLComponents(url: mockedHaipVciUrl, resolvingAgainstBaseURL: true)!,
+    plainUrl: mockedHaipVciUrl,
     action: .haip_vci
   )
 
-  static let mockedRqesUrl: URL = URL(string: "rqes://callback?code=auth-code")!
+  static let mockedRqesUrl: URL = URL(string: "rqes://oauth/callback?code=auth-code")!
 
   static let mockedRqesDeepLinkAction = DeepLink.Executable(
     link: URLComponents(url: mockedRqesUrl, resolvingAgainstBaseURL: true)!,
@@ -603,59 +874,4 @@ private extension TestDeepLinkController {
 
   static let mockedMalformedUrl: URL = URL(string: "not_a_valid_url")!
 
-}
-
-private extension TestDeepLinkController {
-  struct MockPresentationService: PresentationService {
-    var zkpDocumentIds: [WalletStorage.Document.ID]?
-
-    var wrpVerifierPolicy: WrpRegistrationPolicy?
-
-    var wrpVerifierWarnings: [String: [PresentationPolicyViolation]]?
-
-    func waitForDisconnect() async throws {}
-    
-    var transactionLog: TransactionEntry
-    var transactionLogger: (any TransactionLogger)?
-    
-    func startQrEngagement(secureAreaName: String?, keyOptions: MdocDataModel18013.KeyOptions) async throws -> String {
-      ""
-    }
-    
-    func receiveRequest() async throws -> [MdocDataTransfer18013.UserRequestInfo] {
-      [.init(docDataFormats: [DocumentTypeIdentifier.mDocPid.rawValue : .cbor], itemsRequested: RequestItems())]
-    }
-    
-    var flow: EudiWalletKit.FlowType
-
-    func sendResponse(userAccepted: Bool, itemsToSend: EudiWalletKit.RequestItems, deviceNameSpacesToSend: MdocDataTransfer18013.RequestDeviceNameSpaces?, authenticationContext: ThreadSafeAuthContext, onSuccess: (@Sendable (URL?) -> Void)?) async throws {}
-  }
-  
-  static let mockTransactionLog: TransactionEntry = .presentation(
-    .init(
-      transactionIdentifier: "transactionId0",
-      time: Date(timeIntervalSince1970: 0),
-      transactionResult: .completed,
-      listOfClaimsRequested: [],
-      listOfClaimsPresented: []
-    )
-  )
-  
-  static let mockStorageService: DataStorageService = KeyChainStorageService(
-    serviceName: "",
-    accessGroup: ""
-  )
-  
-  static let mockPresentationSession = PresentationSession(
-    presentationService: MockPresentationService(
-      zkpDocumentIds: nil,
-      transactionLog: mockTransactionLog,
-      flow: .other
-    ),
-    storageManager: .init(storageService: mockStorageService),
-    docIdToPresentInfo: [:],
-    documentKeyIndexes: [:],
-    userAuthenticationRequired: false,
-    localAuthenticationContext: ThreadSafeAuthContext()
-  )
 }

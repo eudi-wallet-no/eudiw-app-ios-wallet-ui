@@ -28,10 +28,14 @@ final class TestDocumentOfferInteractor: EudiTest {
   var interactor: DocumentOfferInteractor!
   var walletKitController: MockWalletKitController!
   var configLogic: MockConfigLogic!
+  var sessionController: MockSessionController!
   
   override func setUp() {
     super.setUp()
     self.walletKitController = MockWalletKitController()
+    stub(walletKitController) { mock in
+      when(mock.issuerLogoOrigins()).thenReturn(IssuerLogoOrigins(logoOriginsByIssuer: [:]))
+    }
     self.configLogic = MockConfigLogic()
     stub(walletKitController) { mock in
       // The offer carries the issuer's registration; tests that need a different scenario
@@ -50,14 +54,21 @@ final class TestDocumentOfferInteractor: EudiTest {
       )
     }
 
+    self.sessionController = MockSessionController()
+    stub(sessionController) { mock in
+      when(mock.beginExternalFlow()).thenReturn(0)
+      when(mock.endExternalFlow(startedIn: any())).thenDoNothing()
+    }
     self.interactor = DocumentOfferInteractorImpl(
       walletController: walletKitController,
-      configLogic: configLogic
+      configLogic: configLogic,
+      sessionController: sessionController
     )
     stubConfigLogic()
   }
   
   override func tearDown() {
+    self.sessionController = nil
     self.interactor = nil
     self.walletKitController = nil
     self.configLogic = nil
@@ -343,6 +354,90 @@ final class TestDocumentOfferInteractor: EudiTest {
     }
   }
   
+  func testIssueDocuments_WhenCancelledDuringPresentationStart_ThenClearsAndStopsSession() async throws {
+    // Given
+    let interactor = try XCTUnwrap(interactor)
+    let presentation = RecordingDynamicIssuanceSession(walletController: walletKitController)
+    let pending = Constants.dynamicIssuancePendingDocument
+    XCTAssertNotNil(pending.authorizePresentationUrl)
+    stub(walletKitController) { mock in
+      when(mock.issueDocumentsByOfferUrl(offerUri: any(), docTypes: any(), txCodeValue: any()))
+        .thenReturn(IssuanceResult(documents: [pending], issuerRegistration: nil))
+      when(mock.startSameDevicePresentation(deepLink: any())).then { _ in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return presentation.coordinator
+      }
+    }
+
+    // When
+    let result = await Task {
+      await interactor.issueDocuments(
+        with: "offer",
+        issuerName: "Issuer",
+        docOffers: [],
+        successNavigation: .push(.featureDashboardModule(.dashboard)),
+        txCodeValue: nil
+      )
+    }.value
+
+    // Then
+    guard case .cancelled = result else {
+      return XCTFail("Expected cancelled issuance")
+    }
+    presentation.assertClearedAndStopped()
+  }
+
+  func testIssueDocuments_WhenTaskIsAlreadyCancelled_ThenSkipsWalletKit() async throws {
+    // Given
+    let interactor = try XCTUnwrap(interactor)
+    stub(walletKitController) { mock in
+      when(mock.issueDocumentsByOfferUrl(offerUri: any(), docTypes: any(), txCodeValue: any()))
+        .thenThrow(CancellationError())
+    }
+
+    // When
+    let result = await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return await interactor.issueDocuments(
+        with: "offer",
+        issuerName: "Issuer",
+        docOffers: [],
+        successNavigation: .push(.featureDashboardModule(.dashboard)),
+        txCodeValue: nil
+      )
+    }.value
+
+    // Then
+    guard case .cancelled = result else {
+      return XCTFail("Expected cancelled issuance")
+    }
+    verify(walletKitController, never()).issueDocumentsByOfferUrl(offerUri: any(), docTypes: any(), txCodeValue: any())
+    verify(sessionController).endExternalFlow(startedIn: any())
+  }
+
+  func testIssueDocuments_WhenWalletKitCancels_ThenReturnsCancelled() async {
+    // Given
+    stub(walletKitController) { mock in
+      when(mock.issueDocumentsByOfferUrl(offerUri: any(), docTypes: any(), txCodeValue: any()))
+        .thenThrow(CancellationError())
+    }
+
+    // When
+    let result = await interactor.issueDocuments(
+      with: "offer",
+      issuerName: "Issuer",
+      docOffers: [],
+      successNavigation: .push(.featureDashboardModule(.dashboard)),
+      txCodeValue: nil
+    )
+
+    // Then
+    guard case .cancelled = result else {
+      return XCTFail("Expected cancelled issuance")
+    }
+    verify(sessionController).endExternalFlow(startedIn: any())
+  }
+
   func testIssueDocuments_WhenWalletThrowsTrustError_ThenReturnsIssuerNotTrusted() async {
     // Given
     let config = UIConfig.TwoWayNavigationType.push(
@@ -384,6 +479,9 @@ final class TestDocumentOfferInteractor: EudiTest {
     default:
       XCTFail("Expected .issuerNotTrusted but got \(result)")
     }
+
+    verify(sessionController).beginExternalFlow()
+    verify(sessionController).endExternalFlow(startedIn: any())
   }
 
   func testResumeDynamicIssuance_WhenWalletThrowsTrustError_ThenReturnsIssuerNotTrusted() async {
@@ -740,6 +838,7 @@ final class TestDocumentOfferInteractor: EudiTest {
   }
   
   func testOfferedIssuance_WhenModelTransforms_ThenToDocumentOfferUIModel() {
+    // Given
     let docModel = OfferedDocModel(
       credentialConfigurationIdentifier: "id",
       docType: "type",
@@ -762,21 +861,24 @@ final class TestDocumentOfferInteractor: EudiTest {
       txCodeSpec: TxCode(inputMode: .text, length: 6, description: "description")
     )
     
-    let offerUI = issuanceModel.transformToDocumentOfferUi()
+    // When
+    let offerUI = issuanceModel.transformToDocumentOfferUi(allowedLogoOrigins: ["https://logo.com"])
     
+    // Then
     XCTAssertEqual(offerUI.issuerName, "Issuer")
     XCTAssertEqual(offerUI.issuerLogo?.absoluteString, "https://logo.com/logo.png")
+    XCTAssertNil(issuanceModel.transformToDocumentOfferUi(allowedLogoOrigins: ["https://issuer.example"]).issuerLogo)
     XCTAssertEqual(offerUI.uiOffers.count, 1)
     XCTAssertEqual(offerUI.uiOffers.first?.documentName, "Display Name")
     XCTAssertEqual(offerUI.txCode?.isRequired, true)
     XCTAssertEqual(offerUI.txCode?.codeLenght, 6)
   }
   
-  func testDocumentOffer_MockUIModel() {
-    // Given
+  func testDocumentOffer_WhenTheMockUIModelIsCreated_ThenItHoldsThePlaceholderOffers() {
+    // When
     let mock = DocumentOfferUIModel.mock()
-    
-    // When / Then
+
+    // Then
     XCTAssertEqual(mock.issuerName, LocalizableStringKey.unknownIssuer.toString)
     XCTAssertNil(mock.issuerLogo)
     XCTAssertNil(mock.txCode)
@@ -841,9 +943,10 @@ final class TestDocumentOfferInteractor: EudiTest {
     }
   }
 
+  /// An offer with txCodeSpec.length outside the 4...6 range hits the
+  /// failure branch in processOfferRequest (lines 59-63).
   func testProcessOfferRequest_WhenTxCodeLengthOutOfRange_ThenReturnsTransactionCodeFormatFailure() async {
-    // Given: an offer with txCodeSpec.length outside the 4...6 range hits the
-    // failure branch in processOfferRequest (lines 59-63).
+    // Given
     let uri = "uri"
     let offer = OfferedIssuanceModel(
       issuerName: "issuerName",
@@ -872,8 +975,103 @@ final class TestDocumentOfferInteractor: EudiTest {
     }
   }
 
+  func testProcessOfferRequest_WhenTxCodeHasNoLength_ThenReturnsTransactionCodeFormatFailure() async {
+    // Given
+    let uri = "uri"
+    let offer = OfferedIssuanceModel(
+      issuerName: "issuerName",
+      issuerLogoUrl: "https://logo",
+      docModels: [],
+      txCodeSpec: TxCode(inputMode: .numeric, length: nil, description: "")
+    )
+    stub(walletKitController) { mock in
+      mock.resolveOfferUrlDocTypes(offerUri: uri).thenReturn(offer)
+      mock.fetchIssuedDocuments(with: any()).thenReturn([Constants.createEuPidModel()])
+    }
+
+    // When
+    let result = await interactor.processOfferRequest(with: uri)
+
+    // Then
+    guard case .failure(let error) = result, case .transactionCodeFormat = error as? WalletCoreError else {
+      return XCTFail("Expected .transactionCodeFormat, got \(result)")
+    }
+  }
+
+  func testProcessOfferRequest_WhenTxCodeIsLongerThanSix_ThenReturnsTransactionCodeFormatFailure() async {
+    // Given
+    let uri = "uri"
+    let offer = OfferedIssuanceModel(
+      issuerName: "issuerName",
+      issuerLogoUrl: "https://logo",
+      docModels: [],
+      txCodeSpec: TxCode(inputMode: .numeric, length: 7, description: "")
+    )
+    stub(walletKitController) { mock in
+      mock.resolveOfferUrlDocTypes(offerUri: uri).thenReturn(offer)
+      mock.fetchIssuedDocuments(with: any()).thenReturn([Constants.createEuPidModel()])
+    }
+
+    // When
+    let result = await interactor.processOfferRequest(with: uri)
+
+    // Then
+    guard case .failure(let error) = result, case .transactionCodeFormat = error as? WalletCoreError else {
+      return XCTFail("Expected .transactionCodeFormat, got \(result)")
+    }
+  }
+
+  func testProcessOfferRequest_WhenTxCodeHasSixDigits_ThenIsNotRefusedForTheCode() async {
+    // Given
+    let uri = "uri"
+    let offer = OfferedIssuanceModel(
+      issuerName: "issuerName",
+      issuerLogoUrl: "https://logo",
+      docModels: [],
+      txCodeSpec: TxCode(inputMode: .numeric, length: 6, description: "")
+    )
+    stub(walletKitController) { mock in
+      mock.resolveOfferUrlDocTypes(offerUri: uri).thenReturn(offer)
+      mock.fetchIssuedDocuments(with: any()).thenReturn([Constants.createEuPidModel()])
+      mock.getIssuerRegistration(for: any()).thenReturn(nil)
+    }
+
+    // When
+    let result = await interactor.processOfferRequest(with: uri)
+
+    // Then
+    if case .failure(let error) = result, case .transactionCodeFormat = error as? WalletCoreError {
+      XCTFail("A six-digit numeric code must be accepted")
+    }
+  }
+
+  func testProcessOfferRequest_WhenTxCodeHasAValidLength_ThenIsNotRefusedForTheCode() async {
+    // Given
+    let uri = "uri"
+    let offer = OfferedIssuanceModel(
+      issuerName: "issuerName",
+      issuerLogoUrl: "https://logo",
+      docModels: [],
+      txCodeSpec: TxCode(inputMode: .numeric, length: 4, description: "")
+    )
+    stub(walletKitController) { mock in
+      mock.resolveOfferUrlDocTypes(offerUri: uri).thenReturn(offer)
+      mock.fetchIssuedDocuments(with: any()).thenReturn([Constants.createEuPidModel()])
+      mock.getIssuerRegistration(for: any()).thenReturn(nil)
+    }
+
+    // When
+    let result = await interactor.processOfferRequest(with: uri)
+
+    // Then
+    if case .failure(let error) = result, case .transactionCodeFormat = error as? WalletCoreError {
+      XCTFail("A four-digit numeric code must be accepted")
+    }
+  }
+
+  /// inputMode == .text also trips the txCode guard regardless of length.
   func testProcessOfferRequest_WhenTxCodeInputModeIsText_ThenReturnsTransactionCodeFormatFailure() async {
-    // Given: inputMode == .text also trips the txCode guard regardless of length.
+    // Given
     let uri = "uri"
     let offer = OfferedIssuanceModel(
       issuerName: "issuerName",
@@ -902,10 +1100,11 @@ final class TestDocumentOfferInteractor: EudiTest {
     }
   }
 
+  /// forcePidActivation is true (default stub), no PID is stored,
+  /// and the offer contains no PID document types. Hits the missingPid
+  /// failure branch (lines 78-80).
   func testProcessOfferRequest_WhenForcePidActivationButNoPidStoredOrOffered_ThenMissingPidFailure() async {
-    // Given: forcePidActivation is true (default stub), no PID is stored,
-    // and the offer contains no PID document types. Hits the missingPid
-    // failure branch (lines 78-80).
+    // Given
     let uri = "uri"
     let nonPidOffer = OfferedDocModel(
       credentialConfigurationIdentifier: "non-pid-id",
@@ -941,9 +1140,11 @@ final class TestDocumentOfferInteractor: EudiTest {
     }
   }
 
+  /// The offer resolves, but the issuer never established a registration — the case of an
+  /// issuer that publishes no registration certificate at all.
+  /// the flow stops before the offer screen is built, rather than issuing and undoing it.
   func testProcessOfferRequest_WhenIssuerRegistrationIsBlocked_ThenReturnRegistrationBlocked() async {
-    // Given: the offer resolves, but the issuer never established a registration — the case of an
-    // issuer that publishes no registration certificate at all.
+    // Given
     let uri = "uri"
     let offer = OfferedIssuanceModel(
       issuerName: "issuerName",
@@ -962,7 +1163,7 @@ final class TestDocumentOfferInteractor: EudiTest {
     // When
     let result = await interactor.processOfferRequest(with: uri)
 
-    // Then: the flow stops before the offer screen is built, rather than issuing and undoing it.
+    // Then
     switch result {
     case .registrationBlocked(let reason):
       XCTAssertEqual(reason, .notRegisteredAsProvider)
@@ -1022,6 +1223,83 @@ final class TestDocumentOfferInteractor: EudiTest {
       XCTFail("Expected success, but got \(result)")
     }
   }
+
+  func testIssueDocuments_WhenOneOfTwoOfferedDocumentsIsIssued_ThenTheSuccessScreenNamesTheOther() async {
+    // Given
+    let document = Document(
+      id: "doc-id",
+      docType: "type",
+      docDataFormat: .sdjwt,
+      data: Data(),
+      docKeyInfo: nil,
+      createdAt: Date(),
+      metadata: nil,
+      displayName: "My Document",
+      status: .issued
+    )
+    stub(walletKitController) { mock in
+      when(mock.issueDocumentsByOfferUrl(offerUri: any(), docTypes: any(), txCodeValue: any()))
+        .thenReturn(IssuanceResult(documents: [document], issuerRegistration: nil))
+      when(mock.fetchDocuments(with: any())).thenReturn([Constants.createEuPidModel()])
+    }
+
+    // When
+    let result = await interactor.issueDocuments(
+      with: "uri",
+      issuerName: "issuerName",
+      docOffers: [
+        offeredDocument(docType: "type", name: "My Document"),
+        offeredDocument(docType: "other", name: "Other Document")
+      ],
+      successNavigation: .push(.featureDashboardModule(.dashboard)),
+      txCodeValue: nil
+    )
+
+    // Then
+    guard
+      case .partialSuccess(let route) = result,
+      case .featureIssuanceModule(.issuanceSuccess(let config, _)) = route
+    else {
+      return XCTFail("Expected a partial success, got \(result)")
+    }
+
+    XCTAssertEqual((config as? DocumentSuccessUIConfig)?.notIssuedDocumentNames, ["Other Document"])
+  }
+
+  func testNotIssuedDocumentNames_WhenOneOfTwoOfferedDocumentsIsIssued_ThenNamesTheOther() {
+    // Given
+    let offered = [
+      offeredDocument(docType: "eu.europa.ec.eudi.pid.1", name: "PID"),
+      offeredDocument(docType: "org.iso.18013.5.1.mDL", name: "Driving Licence")
+    ]
+
+    // When
+    let names = DocumentOfferInteractorImpl.notIssuedDocumentNames(
+      offered: offered,
+      issuedDocTypes: ["eu.europa.ec.eudi.pid.1"]
+    )
+
+    // Then
+    XCTAssertEqual(names, ["Driving Licence"])
+  }
+
+  func testNotIssuedDocumentNames_WhenTwoOfTheSameTypeAreOfferedAndOneIsIssued_ThenNamesOne() {
+    // Given
+    let offered = [
+      offeredDocument(docType: "eu.europa.ec.eudi.pid.1", name: "PID"),
+      offeredDocument(docType: "eu.europa.ec.eudi.pid.1", name: "PID (second)")
+    ]
+
+    // When
+    let names = DocumentOfferInteractorImpl.notIssuedDocumentNames(
+      offered: offered,
+      issuedDocTypes: ["eu.europa.ec.eudi.pid.1"]
+    )
+
+    // Then
+    XCTAssertEqual(names, ["PID (second)"])
+  }
+
 }
 
 private extension TestDocumentOfferInteractor {
@@ -1029,5 +1307,22 @@ private extension TestDocumentOfferInteractor {
     stub(configLogic) { mock in
       when(mock.forcePidActivation.get).thenReturn(true)
     }
+  }
+}
+
+private extension TestDocumentOfferInteractor {
+
+  func offeredDocument(docType: String, name: String) -> OfferedDocModel {
+    OfferedDocModel(
+      credentialConfigurationIdentifier: name,
+      docType: docType,
+      scope: nil,
+      identifier: nil,
+      displayName: name,
+      algValuesSupported: [],
+      claims: [],
+      credentialOptions: .init(credentialPolicy: .oneTimeUse, batchSize: 1),
+      keyOptions: nil
+    )
   }
 }

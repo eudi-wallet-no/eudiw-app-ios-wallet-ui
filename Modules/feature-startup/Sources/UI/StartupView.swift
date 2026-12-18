@@ -39,6 +39,14 @@ struct StartupView<Router: RouterHost>: View {
     .task {
       await viewModel.initialize()
     }
+    .alertView(
+      isPresented: $viewModel.isSetupErrorAlertShowing,
+      title: .genericErrorTitle,
+      message: .custom(viewModel.viewState.setupError?.errorMessage ?? ""),
+      actions: {
+        Button(.tryAgain) { viewModel.onRetry() }
+      }
+    )
   }
 }
 
@@ -56,8 +64,7 @@ private struct StartupViewContainer: View {
   private func content() -> some View {
     ZStack {
       Theme.shared.image.logo
-        .resizable()
-        .aspectRatio(contentMode: .fit)
+        .resizable().scaledToFit()
         .frame(width: screenWidth / 2.5)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)

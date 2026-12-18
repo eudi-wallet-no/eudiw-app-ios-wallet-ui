@@ -28,6 +28,13 @@ public struct RequestDataUiModel: Identifiable, Equatable, Sendable, Routable {
   public var id: String
 
   public let section: PresentationListItemSection
+  /// The ids of the claims that hold a picture of the holder (`ConfigUiLogic.userImageClaimKeys`).
+  public let userImageItemIds: Set<String>
+  /// The DCQL credential queries this document answers in its option; empty for proximity.
+  public let queryIds: [String]
+  /// Whether the user chose to share this document, for a document that the user picks among two or more matches of
+  /// a `multiple: true` query (none is chosen at first); nil for every other document, which is shared with its option.
+  public let isChosen: Bool?
 
   public var log: String {
     "id: \(section.id), title: \(section.title)"
@@ -35,10 +42,16 @@ public struct RequestDataUiModel: Identifiable, Equatable, Sendable, Routable {
 
   public init(
     id: String = UUID().uuidString,
-    section: PresentationListItemSection
+    section: PresentationListItemSection,
+    userImageItemIds: Set<String> = [],
+    queryIds: [String] = [],
+    isChosen: Bool? = nil
   ) {
     self.id = id
     self.section = section
+    self.userImageItemIds = userImageItemIds
+    self.queryIds = queryIds
+    self.isChosen = isChosen
   }
 }
 
@@ -57,6 +70,23 @@ public struct RequestCombinationUiModel: Equatable, Sendable {
 }
 
 extension RequestDataUiModel {
+
+  /// True when Share sends this document: unless the user can choose it and has not.
+  var isShared: Bool {
+    isChosen != false
+  }
+
+  /// True when the user chooses whether to share this document: `isChosen` is set, for a document the user picks among
+  /// two or more matches of a `multiple: true` query.
+  var isChoosable: Bool {
+    isChosen != nil
+  }
+
+  /// True when the user can change this document's checkbox: a choosable document in the selected option.
+  func canChangeChoice(isInSelectedOption: Bool) -> Bool {
+    isChoosable && isInSelectedOption
+  }
+
   mutating func toggleSelection(id: String) {
 
     func findSelection(id: String, listItems: inout [PresentationExpandableListItem]) {
@@ -311,6 +341,69 @@ public extension Array where Element == RequestDataUiModel {
       return false
     }
   }
+
+  /// The documents Share sends: every document except those the user can choose and has not chosen.
+  func sharedDocuments() -> [RequestDataUiModel] {
+    filter(\.isShared)
+  }
+
+  /// True when the user chooses whether to share at least one of these documents, so the screen shows a checkbox for
+  /// each of them.
+  func offersChoice() -> Bool {
+    contains(where: \.isChoosable)
+  }
+
+  /// The ids of the documents the user has chosen to share among the matches of a `multiple: true` query.
+  func chosenDocumentIds() -> Set<String> {
+    Set(filter { $0.isChosen == true }.map(\.section.id))
+  }
+
+  /// True when every DCQL query whose documents the user chooses keeps a shared document: a chosen one, or one that
+  /// is shared with its option.
+  func keepsEveryChoosableQuery() -> Bool {
+    let sharedQueryIds = Set(sharedDocuments().flatMap(\.queryIds))
+    return filter(\.isChoosable)
+      .flatMap(\.queryIds)
+      .allSatisfy(sharedQueryIds.contains)
+  }
+
+  /// These documents with the choice of the document with `documentId` reversed; a document the user cannot choose
+  /// is left as it is.
+  func toggleChoice(id documentId: String) -> [RequestDataUiModel] {
+    map { model in
+      guard model.section.id == documentId, let isChosen = model.isChosen else { return model }
+      return model.copy(isChosen: !isChosen)
+    }
+  }
+
+  /// True when a document of the option requests a picture of the holder, such as the portrait.
+  func requestsUserImage() -> Bool {
+    contains { !$0.userImageItemIds.isEmpty }
+  }
+
+  /// True when Share would disclose a picture of the holder: its row is selected, or has no checkbox because the
+  /// document's claims are disclosed as a whole.
+  func sharesUserImage() -> Bool {
+    contains { model in
+      model.section.listItems.contains { $0.disclosesAnyOf(model.userImageItemIds) }
+    }
+  }
+}
+
+private extension ExpandableListItem where T == DocumentElementClaim {
+  /// True when a row among `itemIds` would be disclosed: selected, or without a checkbox.
+  func disclosesAnyOf(_ itemIds: Set<String>) -> Bool {
+    switch self {
+    case .nested(let item):
+      return item.expanded.contains { $0.disclosesAnyOf(itemIds) }
+    case .single(let item):
+      guard let id = item.domainModel?.id, itemIds.contains(id) else { return false }
+      if case .checkbox(_, let isSelected, _) = item.collapsed.trailingContent {
+        return isSelected
+      }
+      return true
+    }
+  }
 }
 
 public extension RequestDataUiModel {
@@ -371,6 +464,7 @@ public extension Array where Element == DocElements {
   func toUiModels(
     with walletKitController: WalletKitController,
     claimsAreSelectable: Bool = true,
+    userImageClaimKeys: Set<String> = [],
     overaskedPaths: [String: Set<[String]>] = [:]
   ) -> [RequestDataUiModel] {
     self.compactMap { element in
@@ -438,7 +532,8 @@ public extension Array where Element == DocElements {
             claimsAreSelectable: claimsAreSelectable,
             overaskedPaths: overaskedPathsForDocument
           )
-        )
+        ),
+        userImageItemIds: dataFields.userImageItemIds(userImageClaimKeys: userImageClaimKeys)
       )
     }
   }
@@ -471,6 +566,20 @@ private extension Array where Element == DocClaim {
 }
 
 private extension Array where Element == DocumentElementClaim {
+
+  /// The ids of the claims, in groups too, whose last path element is one of `userImageClaimKeys`.
+  func userImageItemIds(userImageClaimKeys: Set<String>) -> Set<String> {
+    reduce(into: Set<String>()) { ids, claim in
+      switch claim {
+      case .group(_, _, let items):
+        ids.formUnion(items.userImageItemIds(userImageClaimKeys: userImageClaimKeys))
+      case .primitive(let id, _, _, _, let path, _, _, _):
+        if let key = path.last, userImageClaimKeys.contains(key) {
+          ids.insert(id)
+        }
+      }
+    }
+  }
 
   func toListItems(
     claimsAreSelectable: Bool,
